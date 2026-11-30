@@ -51,7 +51,7 @@ preconditioning meaning as in [`MALASampler`](@ref).
 `sample` normally runs whole DEER blocks. Passing `callback` or `initial_state`
 switches it to the generic step-wise AbstractMCMC loop.
 
-See [Getting started](@ref) for tuning advice and [GPU execution](@ref) for
+See [Getting started](@ref) for tuning advice and [GPU execution](@ref gpu) for
 backend-specific device constraints.
 """
 struct ParallelMALASampler{FP<:AbstractFloat,CM,AD} <: AbstractMCMC.AbstractSampler

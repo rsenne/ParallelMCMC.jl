@@ -1,9 +1,7 @@
-# Defining models
+# [Defining models](@id defining-models)
 
 Every sampler in ParallelMCMC samples from a [`DensityModel`](@ref).
 A `DensityModel` holds the log-density, its derivatives, the number of parameters, and optionally the parameter names used in the returned chain.
-
-## The basic contract
 
 The main constructor is:
 
@@ -13,9 +11,8 @@ DensityModel(logdensity, grad_logdensity, dim; kwargs...)
 
 For a parameter vector `x` of length `dim`:
 
-- `logdensity(x)` returns one real number. The density may be unnormalized.
-- `grad_logdensity(x)` returns a vector with the same shape as `x`.
-- `dim` is the number of unconstrained parameters.
+- `logdensity(x)` should return one real number. The density may be unnormalized.
+- `grad_logdensity(x)` should return a vector with the same shape as `x`.
 
 The gradient argument may be either a function or an `ADTypes.AbstractADType` backend.
 
@@ -89,10 +86,11 @@ The HVP backend is the model's `hvp` if it is a backend, and otherwise the sampl
 `forward_counterpart` returns a forward-mode version of the backend when one exists, such as `AutoMooncakeForward` for `AutoMooncake`, and the backend itself otherwise.
 
 !!! warning "Second-order AD on the GPU"
-    The rows with `SecondOrder` differentiate the log-density twice.
+    The rows with `SecondOrder` necessarily differentiate the log-density twice.
     On the GPU, only Zygote and Reactant managed this in our tests, and Zygote's first `sample` call took about 100 s.
-    With a hand-written gradient the sampler differentiates only once, and ForwardDiff, Zygote, and Mooncake all work on `CuArray`s.
-    See [GPU execution](15-gpu.md#HVPs-from-an-AD-backend) for what we tested.
+
+    With a hand-written gradient the sampler only has to differentiate once, and ForwardDiff, Zygote, and Mooncake all work on `CuArray`s.
+    See [GPU execution](@ref gpu-ad) for what we tested.
 
 ### AD or a hand-written HVP?
 
@@ -100,7 +98,7 @@ AD is the simpler choice when the Hessian has no convenient closed form, as in h
 It also lets you switch backends without changing the model.
 
 A hand-written HVP is worth writing when it has a closed form in quantities the gradient already computes, as in generalized linear models.
-On the GPU it also avoids the Enzyme restrictions in [GPU execution](15-gpu.md), because the sampler then calls no AD backend.
+On the GPU it also avoids the Enzyme restrictions in [GPU execution](@ref gpu), because the sampler then calls no AD backend.
 
 ## Batched functions
 
@@ -133,19 +131,20 @@ This is why `grad_logdensity_batch` and `hvp_batch` both require `logdensity_bat
 Like `hvp`, the batched HVP can be your own function or come from an AD backend, picked by the same rules.
 ParallelMCMC will not loop your scalar `hvp` over the columns for you, though, so a model with batched functions needs `hvp_batch`, an HVP backend, or an AD gradient with no `grad_logdensity_batch`.
 
-However, you still need the scalar functions.
-The sequential samplers use them, `jacobian=:diag` takes the unbatched path, and the sampler evaluates the starting point on its own.
+Even when passing the batched functions, the scalar functions are still required.
+This is because the sequential samplers use them, `jacobian=:diag` takes the unbatched path, and the sampler evaluates the starting point on its own.
 
 If the gradient is an AD backend and you leave out `grad_logdensity_batch`, ParallelMCMC differentiates `sum(logdensity_batch(X))` to get the batched gradient.
 Column $j$ of that gradient is the gradient of entry $j$ only when no other entry depends on column $j$.
 That holds when `logdensity_batch` evaluates each column on its own, but not if it mixes columns, for example by subtracting their mean.
 
-### Value, gradient, and HVP in one call
+### [Value, gradient, and HVP in one call](@id value-gradient-hvp)
 
 Each DEER iteration evaluates the log-density, gradient, and HVP at the current states and at the proposals.
 These often share most of their work.
 In a generalized linear model, for example, each of those six calls recomputes $X B$.
-`value_grad_hvp_batch` takes one function that returns all three, so the shared work runs once per state.
+
+In such a case, you can pass a single `value_grad_hvp_batch` function that returns all three, so the shared work runs once per state.
 For the logistic regression in [GPU execution](15-gpu.md), it looks like this:
 
 ```julia
@@ -164,10 +163,10 @@ model = DensityModel(logp, gradlogp, D;
                      value_grad_hvp_batch=value_grad_hvp_batch)
 ```
 
-It replaces `grad_logdensity_batch` and `hvp_batch`, so the model cannot have those as well.
+This argument replaces `grad_logdensity_batch` and `hvp_batch`, so the model cannot have those as well.
 `logdensity_batch` and a scalar HVP are still needed.
 The sampler copies the three results before its next call, so the function may return buffers that it reuses.
-With `jacobian=:diag`, DEER takes the unbatched path and does not call it.
+Note that if `jacobian=:diag`, DEER will take the unbatched path and not call this function.
 
 ## Parameter names
 
@@ -182,16 +181,16 @@ DensityModel(logdensity, gradient, 3; param_names=[:a, :b, :c])
 DensityModel(logdensity, gradient, 3; param_names=[:a, :B => (1, 2)])
 ```
 
-Names may be `Symbol`s or `VarName`s.
-Give an array-valued entry as a pair of its name and shape, as with `:B => (1, 2)` above.
-The shapes must add up to exactly `dim` values.
+Each entry in `param_names` can either be a name of a scalar parameter, or a `name => shape` pair for an array-valued parameter.
+Names may be `Symbol`s or `VarName`s, and the shapes must add up to exactly `dim` values.
+
 The default chain type, `VNChain`, converts `Symbol` names to `VarName`s.
-To keep `Symbol` keys, load FlexiChains and pass `chain_type=SymChain` to `sample`.
+To keep `Symbol` keys, you can pass `chain_type=FlexiChains.SymChain` to `sample`, although this should not be necessary.
 
 ## LogDensityProblems models
 
 You can wrap any object that implements the [LogDensityProblems](https://github.com/tpapp/LogDensityProblems.jl) interface with gradients.
-The constructor becomes available once you load LogDensityProblems:
+A new constructor `DensityModel(::T, ...)`, where `T` satisfies the LogDensityProblems interface, is defined when you load LogDensityProblems:
 
 ```julia-repl
 pkg> add LogDensityProblems
