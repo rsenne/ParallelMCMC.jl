@@ -1,10 +1,12 @@
-# Troubleshooting
+# [Troubleshooting](@id troubleshooting)
 
 ## `ParallelMALASampler needs a Hessian-vector product`
 
 The model has a hand-written gradient but no `hvp`, and the sampler has no `backend`.
 Pass `hvp` to [`DensityModel`](@ref), or pass an AD backend such as `backend=AutoForwardDiff()` to [`ParallelMALASampler`](@ref).
-For a model with batched functions, the matching error is "batched DEER requires `hvp_batch` or a sampler `backend`", and the same fixes apply.
+
+For a model with batched functions, the corresponding error is "batched DEER requires `hvp_batch` or a sampler `backend`", and the same fixes apply.
+
 See [Defining models](12-models.md) for how each choice computes the HVP.
 
 ## DEER did not converge in `maxiter` iterations
@@ -15,7 +17,7 @@ Those samples are not exact MALA draws.
 What the warning means depends on how `T` compares with `maxiter`.
 Recall from [How the algorithm works](20-algorithms.md#Damping-and-clipping-the-Jacobian) that after $t$ iterations the first $t$ states of a block are exact, so in exact arithmetic the solve finishes within `T` iterations.
 If `T` is larger than `maxiter`, the solve may just need more iterations than it was given.
-In that case, raise `maxiter`, or see [The solve needs many iterations](@ref) below.
+In that case, raise `maxiter`, or see [The solve needs many iterations](@ref many-iterations) below.
 
 With the defaults, though, `T=64` is well below `maxiter=200`, so the solve should not run out of iterations.
 The warning then points to a numerical problem instead, such as a log-density or gradient that returns `NaN` or `Inf` at some state the solve visits.
@@ -29,7 +31,7 @@ Even when a block does not converge, its samples are often close to the sequenti
 In the logistic regression experiments of [Zoltowski et al. (2025)](https://arxiv.org/abs/2508.18413), a chain that hit the iteration limit was still effectively identical to sequential MALA, and stopping after only 8 iterations often gave samples of similar quality.
 How close they get depends on the problem, though, so it is worth comparing them with [`MALASampler`](@ref) before relying on them.
 
-## The solve needs many iterations
+## [The solve needs many iterations](@id many-iterations)
 
 The sampler does not report how many iterations each block takes, so this usually shows up as sampling that is slower than you expect.
 There are three common causes.
@@ -100,7 +102,7 @@ ForwardDiff.gradient(logdensity, x) ≈ gradient(x)
 ```
 
 If the gradient is correct, try a smaller step size.
-Low acceptance also slows the DEER solve, as described in [The solve needs many iterations](@ref).
+Low acceptance also slows the DEER solve, as described in [The solve needs many iterations](@ref many-iterations).
 
 ## GPU code reports scalar indexing or AD compilation errors
 

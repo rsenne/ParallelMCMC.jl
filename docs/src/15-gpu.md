@@ -1,4 +1,4 @@
-# GPU execution
+# [GPU execution](@id gpu)
 
 There are two ways to run ParallelMCMC on an NVIDIA GPU (AMD GPUs are not explicitly supported as of now).
 
@@ -13,7 +13,7 @@ Reactant only supports GPUs on Linux, so on Windows you have to run Julia inside
 Which one to pick mostly depends on where your gradient comes from.
 If you can write it by hand, CUDA.jl is the simpler route, and an AD backend can still compute the HVPs for you.
 If you want the gradient from AD as well, use Reactant.
-On `CuArray`s, only Zygote managed both the gradient and the HVP in our tests, and its first call was slow (see [HVPs from an AD backend](@ref)).
+On `CuArray`s, only Zygote managed both the gradient and the HVP in our tests, and its first call was slow (see [HVPs from an AD backend](@ref gpu-ad)).
 
 ## Is a GPU worth it?
 
@@ -63,8 +63,8 @@ sigmoid(z) = 1 / (1 + exp(-z))
 ## With CUDA.jl
 
 For the CUDA.jl route, load CUDA and pass a `CuVector` as `initial_params`.
-Every sampler then allocates its working arrays on the GPU, and your functions receive `CuArray`s.
-It is important to write them with whole-array operations and broadcasting, because indexing a `CuArray` one element at a time will error.
+Every sampler then allocates its working arrays on the GPU, and your functions (logdensity, etc.) receive `CuArray`s.
+It is important to implement those functions with whole-array operations and broadcasting, because indexing a `CuArray` one element at a time will error.
 
 ### Hand-written derivatives
 
@@ -100,7 +100,7 @@ chain = sample(model, sampler, 1_600; initial_params=CUDA.zeros(Float32, D))
 There are a few things worth pointing out here.
 We declare `X` and `y` as `const` so that the functions that capture them stay type-stable.
 We also write batched versions of every function, which matters most on the GPU: with them, each DEER iteration makes a few large calls on $D \times T$ matrices instead of $T$ small ones.
-All three batched functions start by computing $X B$, so if you want to compute it only once, see [Value, gradient, and HVP in one call](@ref).
+All three batched functions start by computing $X B$, so if you want to compute it only once, see [Value, gradient, and HVP in one call](@ref value-gradient-hvp).
 
 To check the fit, compare the posterior mean with the coefficients that generated the data:
 
@@ -110,7 +110,7 @@ using LinearAlgebra, Statistics
 norm(β_post - β_true) / norm(β_true)
 ```
 
-### HVPs from an AD backend
+### [HVPs from an AD backend](@id gpu-ad)
 
 If you would rather not write the HVP, keep the hand-written gradients and pass an AD backend to the sampler.
 The sampler then differentiates `gradlogp` and `gradlogp_batch` to get each HVP:
@@ -180,12 +180,12 @@ sampler = ParallelMALASampler(0.005f0; T=16)
 chain = sample(model, sampler, 1_600; initial_params=zeros(Float32, D))
 ```
 
-It is important that the data and `initial_params` stay regular arrays.
-A `CuArray` as `initial_params` fails, because the sampler also calls `logp` directly, and Reactant cannot compile functions that capture `CuArray`s.
+It is important that the data and `initial_params` stay regular arrays; you do not need to pass `CuArray`s to Reactant.
+Indeed, doing so will fail because Reactant cannot compile functions that take `CuArray`s.
 
 Notice that we never wrote a gradient or an HVP.
 ParallelMCMC traces your log-density and differentiates it with Enzyme inside Reactant, so both come from `logp` and `logp_batch`.
-For the same reason the sampler needs no `backend`; you can pass `backend=AutoReactant()`, but it already uses Reactant for the HVP.
+For the same reason the sampler needs no `backend`; you can pass `backend=AutoReactant()`, although this would be redundant (Reactant is already used for the HVP).
 The catch is that the log-density must be traceable by Reactant, which rules out, for example, branches on the values of `β`.
 
 ### Compile time
