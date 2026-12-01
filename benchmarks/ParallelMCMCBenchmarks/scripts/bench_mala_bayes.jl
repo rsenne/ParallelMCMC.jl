@@ -45,7 +45,7 @@ x_warm, ϵ_tuned = MALARunner.tune_stepsize_mala(
 
 # Samplers
 
-mala_sampler = AdaptiveMALASampler(ϵ_tuned; n_warmup=500)
+mala_sampler = AdaptiveMALASampler(ϵ_tuned)
 
 deer_sampler = ParallelMALASampler(
     ϵ_tuned;
@@ -59,10 +59,11 @@ deer_sampler = ParallelMALASampler(
 
 # Benchmark helper
 
-function run_bench(model, sampler, n_samples; reps, label, sampler_name)
+function run_bench(model, sampler, n_samples; reps, label, sampler_name, kwargs...)
     println("  [$sampler_name] $label samples:")
+    kw = (; progress=false, kwargs...)
     b = @benchmark(
-        sample(MersenneTwister(42), $model, $sampler, $n_samples; progress=false),
+        sample(MersenneTwister(42), $model, $sampler, $n_samples; $kw...),
         samples=reps,
         evals=1,
     )
@@ -78,12 +79,20 @@ results = Dict{Tuple{String,String},BenchmarkTools.Trial}()
 # AdaptiveMALA baseline
 
 println("=" ^ 60)
-println("AdaptiveMALASampler  (n_warmup=500, Float64)")
+println("AdaptiveMALASampler  (num_warmup=500, Float64)")
 println("Model: Bayesian linear regression  n=$n  p=$p")
 println("=" ^ 60, "\n")
 for (n_samples, reps, label) in configs
+    # `discard_initial=0` keeps the warmup, so `n_samples` counts every step.
     results[("MALA", label)] = run_bench(
-        model, mala_sampler, n_samples; reps, label, sampler_name="MALA"
+        model,
+        mala_sampler,
+        n_samples;
+        reps,
+        label,
+        sampler_name="MALA",
+        num_warmup=500,
+        discard_initial=0,
     )
 end
 

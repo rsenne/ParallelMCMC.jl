@@ -45,8 +45,8 @@ function LogDensityProblems.logdensity_and_gradient(ld::NormalPosterior, x)
 end
 
 model = DensityModel(NormalPosterior(1.5); param_names=[:μ])
-chain = sample(model, AdaptiveMALASampler(0.3; n_warmup=500), 2_000;
-               chain_type=VNChain, discard_warmup=true, progress=true)
+chain = sample(model, AdaptiveMALASampler(0.3), 2_000;
+               num_warmup=500, chain_type=VNChain, progress=true)
 ```
 """
 function ParallelMCMC.DensityModel(

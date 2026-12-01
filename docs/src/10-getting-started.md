@@ -129,8 +129,8 @@ function LogDensityProblems.logdensity_and_gradient(ld::NormalPosterior, x)
 end
 
 model = DensityModel(NormalPosterior(1.5); param_names=[:μ])
-chain = sample(model, AdaptiveMALASampler(0.3; n_warmup=500), 2_000;
-               chain_type=VNChain, discard_warmup=true)
+chain = sample(model, AdaptiveMALASampler(0.3), 2_000;
+               num_warmup=500, chain_type=VNChain)
 ```
 
 The object must implement `capabilities` (at least `LogDensityOrder{1}`), `dimension`, `logdensity`, and `logdensity_and_gradient`. `hvp` and the batched slots are forwarded to `DensityModel`.
@@ -199,8 +199,8 @@ model = DensityModel(...; param_names=[:x, (:y, (1, 2))])
 
 ```julia
 # Step 1: find a good step size with adaptive MALA
-baseline = sample(model, AdaptiveMALASampler(0.1; n_warmup=500), 600;
-                  chain_type=VNChain, discard_warmup=true)
+baseline = sample(model, AdaptiveMALASampler(0.1), 100;
+                  num_warmup=500, chain_type=VNChain)
 
 # Read off the frozen step size from the last internal value
 eps_tuned = baseline[end, :step_size, 1]

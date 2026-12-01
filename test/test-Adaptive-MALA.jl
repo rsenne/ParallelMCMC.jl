@@ -58,15 +58,13 @@ end
     s = AdaptiveMALASampler(0.1)
     @test s isa ParallelMCMC.AbstractMCMC.AbstractSampler
     @test s.epsilon_init == 0.1
-    @test s.n_warmup == 1000
     @test s.target_accept ≈ 0.574
     @test s.gamma ≈ 0.05
     @test s.t0 ≈ 10.0
     @test s.kappa ≈ 0.75
     @test s.cholM === nothing
 
-    s2 = AdaptiveMALASampler(0.05; n_warmup=500, target_accept=0.65)
-    @test s2.n_warmup == 500
+    s2 = AdaptiveMALASampler(0.05; target_accept=0.65)
     @test s2.target_accept ≈ 0.65
 end
 
@@ -75,7 +73,7 @@ end
     model = DensityModel(logp_adapt, gradlogp_adapt, 3)
     sampler = AdaptiveMALASampler(0.1)
 
-    trans, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler)
+    trans, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler; num_warmup=10)
 
     @test trans isa AdaptiveMALATransition
     @test state isa AdaptiveMALAState
@@ -87,6 +85,10 @@ end
     @test state.epsilon == sampler.epsilon_init
     @test state.epsilon_bar == sampler.epsilon_init
     @test state.workspace isa MALA.MALAWorkspace
+
+    # Without warmup the initial point is an ordinary sample.
+    trans0, _ = ParallelMCMC.AbstractMCMC.step(MersenneTwister(42), model, sampler)
+    @test trans0.is_warmup == false
 end
 
 @testset "AdaptiveMALASampler initial step respects initial_params" begin
@@ -105,14 +107,13 @@ end
 @testset "step counter increments during warmup" begin
     rng = MersenneTwister(5)
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
-    sampler = AdaptiveMALASampler(0.05; n_warmup=10)
+    sampler = AdaptiveMALASampler(0.05)
 
-    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler)
+    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler; num_warmup=10)
 
     for expected_step in 1:5
-        _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler, state)
+        _, state = ParallelMCMC.AbstractMCMC.step_warmup(rng, model, sampler, state)
         @test state.step == expected_step
-        @test state.step <= sampler.n_warmup  # still in warmup
     end
 end
 
@@ -120,13 +121,13 @@ end
     rng = MersenneTwister(11)
     model = DensityModel(logp_adapt, gradlogp_adapt, 3)
     n_w = 20
-    sampler = AdaptiveMALASampler(0.1; n_warmup=n_w)
+    sampler = AdaptiveMALASampler(0.1)
 
-    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler)
+    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler; num_warmup=n_w)
 
     epsilons_warmup = Float64[]
     for _ in 1:n_w
-        t, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler, state)
+        t, state = ParallelMCMC.AbstractMCMC.step_warmup(rng, model, sampler, state)
         push!(epsilons_warmup, t.step_size)
         @test t.is_warmup == true
     end
@@ -149,13 +150,13 @@ end
     D = 5
     model = DensityModel(logp_adapt, gradlogp_adapt, D)
     n_w = 2_000
-    sampler = AdaptiveMALASampler(0.5; n_warmup=n_w, target_accept=0.574)
+    sampler = AdaptiveMALASampler(0.5; target_accept=0.574)
 
     # Use a single persistent RNG throughout warmup and post-warmup.
     rng = MersenneTwister(42)
-    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler)
+    _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler; num_warmup=n_w)
     for _ in 1:n_w
-        _, state = ParallelMCMC.AbstractMCMC.step(rng, model, sampler, state)
+        _, state = ParallelMCMC.AbstractMCMC.step_warmup(rng, model, sampler, state)
     end
 
     #=
@@ -174,19 +175,116 @@ end
 
 @testset "sample() end-to-end with AdaptiveMALASampler" begin
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
-    sampler = AdaptiveMALASampler(0.2; n_warmup=50)
+    sampler = AdaptiveMALASampler(0.2)
 
-    chain = sample(MersenneTwister(1), model, sampler, 100; progress=false)
+    chain = sample(MersenneTwister(1), model, sampler, 100; num_warmup=50, progress=false)
     @test chain isa VNChain
     @test FlexiChains.niters(chain) == 100
+    # Warmup is discarded, so every draw uses the tuned step size.
+    @test !any(chain[:is_warmup])
+    @test all(==(first(chain[:step_size])), chain[:step_size])
+    @test first(chain[:step_size]) != sampler.epsilon_init
+
+    # `num_warmup` defaults to 1000.
+    chain = sample(MersenneTwister(1), model, sampler, 10; progress=false)
+    @test FlexiChains.niters(chain) == 10
+    @test !any(chain[:is_warmup])
+    @test first(chain[:step_size]) != sampler.epsilon_init
+end
+
+@testset "sample() runs the initial point, num_warmup adaptive steps, then N fixed ones" begin
+    AbstractMCMC = ParallelMCMC.AbstractMCMC
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    n_w, N, x0 = 20, 5, [0.5, -0.5]
+
+    rng = MersenneTwister(9)
+    _, state = AbstractMCMC.step(rng, model, sampler; initial_params=x0, num_warmup=n_w)
+    for _ in 1:n_w
+        _, state = AbstractMCMC.step_warmup(rng, model, sampler, state)
+    end
+    expected = map(1:N) do _
+        t, state = AbstractMCMC.step(rng, model, sampler, state)
+        t
+    end
+
+    got = sample(
+        MersenneTwister(9),
+        model,
+        sampler,
+        N;
+        num_warmup=n_w,
+        initial_params=x0,
+        chain_type=Any,
+        progress=false,
+    )
+    @test [t.x for t in got] == [t.x for t in expected]
+    @test [t.step_size for t in got] == [t.step_size for t in expected]
+end
+
+@testset "sample() with discard_initial=0 keeps the warmup" begin
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    n_w = 30
+
+    chain = sample(
+        MersenneTwister(3),
+        model,
+        sampler,
+        80;
+        num_warmup=n_w,
+        discard_initial=0,
+        initial_params=zeros(2),
+        progress=false,
+    )
+    @test FlexiChains.niters(chain) == 80
+    is_wup = vec(chain[:is_warmup])
+    # The initial point and the `n_w` warmup transitions, at the start.
+    @test is_wup == [trues(n_w + 1); falses(80 - n_w - 1)]
+    @test vec(chain[@vn(x)])[1] == zeros(2)
+    post = vec(chain[:step_size])[.!is_wup]
+    @test all(==(post[1]), post)
+end
+
+@testset "sample() with num_warmup=0 does not adapt" begin
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    chain = sample(
+        MersenneTwister(4),
+        model,
+        sampler,
+        20;
+        num_warmup=0,
+        initial_params=ones(2),
+        progress=false,
+    )
+    @test FlexiChains.niters(chain) == 20
+    @test !any(chain[:is_warmup])
+    @test all(==(sampler.epsilon_init), chain[:step_size])
+    # The initial point is the first draw, as with `MALASampler`.
+    @test vec(chain[@vn(x)])[1] == ones(2)
+end
+
+@testset "sample() rejects the removed discard_warmup keyword" begin
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    @test_throws "discard_warmup" sample(
+        model, AdaptiveMALASampler(0.2), 10; discard_warmup=true, progress=false
+    )
 end
 
 @testset "sample() with chain_type=Chains" begin
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
-    sampler = AdaptiveMALASampler(0.2; n_warmup=50)
+    sampler = AdaptiveMALASampler(0.2)
 
     chain = sample(
-        MersenneTwister(1), model, sampler, 150; chain_type=SymChain, progress=false
+        MersenneTwister(1),
+        model,
+        sampler,
+        150;
+        num_warmup=50,
+        discard_initial=0,
+        chain_type=SymChain,
+        progress=false,
     )
 
     @test chain isa SymChain
@@ -211,42 +309,22 @@ end
     @test chain[:is_warmup][end] == false
 end
 
-@testset "step_size is constant after warmup" begin
-    model = DensityModel(logp_adapt, gradlogp_adapt, 3)
-    n_w = 30
-    sampler = AdaptiveMALASampler(0.1; n_warmup=n_w)
-
-    chain = sample(
-        MersenneTwister(3), model, sampler, n_w + 50; chain_type=VNChain, progress=false
-    )
-
-    # Filter by is_warmup flag to avoid off-by-one from the init transition.
-    is_wup = vec(chain[:is_warmup]) .== 1.0
-    step_sizes = vec(chain[:step_size])
-    post_warmup = step_sizes[.!is_wup]
-
-    @test length(post_warmup) > 0
-    # All post-warmup step sizes must be identical (frozen ε̄)
-    @test all(≈(post_warmup[1]), post_warmup)
-end
-
 @testset "AdaptiveMALASampler stationary distribution" begin
     D = 3
     model = DensityModel(logp_adapt, gradlogp_adapt, D)
-    n_w = 1_000
-    sampler = AdaptiveMALASampler(0.5; n_warmup=n_w)
+    sampler = AdaptiveMALASampler(0.5)
 
     chain = sample(
         MersenneTwister(2025),
         model,
         sampler,
-        n_w + 5_000;
+        5_000;
+        num_warmup=1_000,
         chain_type=VNChain,
         progress=false,
     )
 
-    # Discard warmup
-    post = Array(chain)[(n_w + 1):end, :, :]   # 5000 × D
+    post = Array(chain)   # 5000 × D, warmup already discarded
 
     mu = vec(mean(post; dims=1))
     vars = vec(var(post; dims=1))
@@ -257,7 +335,7 @@ end
 
 @testset "AdaptiveMALASampler parallel chains via MCMCThreads" begin
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
-    sampler = AdaptiveMALASampler(0.1; n_warmup=20)
+    sampler = AdaptiveMALASampler(0.1)
 
     chains = sample(
         MersenneTwister(42),
@@ -266,6 +344,7 @@ end
         ParallelMCMC.AbstractMCMC.MCMCThreads(),
         60,
         2;
+        num_warmup=20,
         chain_type=VNChain,
         progress=false,
     )
@@ -273,4 +352,5 @@ end
     @test chains isa VNChain
     @test FlexiChains.niters(chains) == 60
     @test FlexiChains.nchains(chains) == 2
+    @test !any(chains[:is_warmup])
 end

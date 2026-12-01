@@ -89,6 +89,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParallelMALASampler` now returns the initial point as its first sample, as
   `MALASampler` and `AdaptiveMALASampler` do. Before, it started at the first
   transition, so its chain was the sequential chain shifted by one step (#85).
+- `AdaptiveMALASampler` adapts in `AbstractMCMC.step_warmup`, and `sample`
+  takes the warmup length as `num_warmup` (default 1000) instead of the
+  sampler's `n_warmup`. `sample(model, AdaptiveMALASampler(ε), N)` now
+  discards the initial point and the warmup and returns `N` draws, all taken
+  with the tuned step size. Before, `N` counted the initial point and the
+  warmup, so `discard_warmup=true` left `N - n_warmup - 1` draws. Pass
+  `discard_initial=0` to keep the warmup in the chain.
 - FlexiChains compat is now `0.7`. FlexiChains 0.7 takes its `VarName` from
   VarNames.jl, so `VNChain` is a `FlexiChain{VarNames.VarName}`. The
   `@varname` macro is no longer exported there; use `@vn`.
@@ -144,6 +151,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MALA.mala_step_full`. Nothing in the package called them; they now live in
   the test suite as references. Use `MALA.mala_step_taped` or
   `MALA.mala_step_with_logα` instead.
+- `AdaptiveMALASampler`'s `n_warmup` keyword and the `discard_warmup` keyword
+  of `sample`. Use `num_warmup`, and `discard_initial=0` to keep the warmup.
+  Passing `discard_warmup` throws an `ArgumentError`, since `sample` would
+  otherwise ignore it.
 
 ## [0.2.0] - 2026-06-29
 

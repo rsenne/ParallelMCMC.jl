@@ -1,9 +1,34 @@
 """
-    AdaptiveMALASampler(epsilon_init; n_warmup, target_accept, gamma, t0, kappa, cholM)
+    AdaptiveMALASampler(epsilon_init; target_accept=0.574, gamma=0.05,
+                        t0=10.0, kappa=0.75, cholM=nothing)
+
+Create a sequential MALA sampler with dual-averaging step-size adaptation.
+
+The step size adapts during the warmup of `sample`, starting at the positive
+step size `epsilon_init` and targeting the acceptance probability
+`target_accept`. After the initial point, `sample` takes `num_warmup` warmup
+transitions (1000 by default) and then holds the averaged step size fixed. It
+discards the initial point and the warmup transitions, so
+
+```julia
+sample(model, AdaptiveMALASampler(0.1), 500; num_warmup=1000)
+```
+
+returns 500 draws, all taken with the tuned step size. Pass `discard_initial=0`
+to keep the initial point and the warmup transitions; the number of samples
+then counts them. With `num_warmup=0` the step size stays at `epsilon_init`.
+
+`gamma`, `t0`, and `kappa` control the dual-averaging schedule. Their defaults
+are usually a better starting point than manual adjustment. `cholM` has the
+same preconditioning meaning as in [`MALASampler`](@ref).
+
+The chain stores `:logp`, `:accepted`, `:step_size`, and `:is_warmup` as extra
+fields.
+This sampler is a convenient way to choose an `epsilon` for
+[`ParallelMALASampler`](@ref).
 """
 struct AdaptiveMALASampler{FP<:AbstractFloat,CM} <: AbstractMCMC.AbstractSampler
     epsilon_init::FP
-    n_warmup::Int
     target_accept::FP
     gamma::FP
     t0::FP
@@ -13,7 +38,6 @@ end
 
 function AdaptiveMALASampler(
     epsilon_init::Real;
-    n_warmup::Int=1000,
     target_accept::Real=0.574,
     gamma::Real=0.05,
     t0::Real=10.0,
@@ -30,7 +54,7 @@ function AdaptiveMALASampler(
     eps_f = float(epsilon_init)
     FP = typeof(eps_f)
     return AdaptiveMALASampler{FP,typeof(cholM)}(
-        eps_f, n_warmup, FP(target_accept), FP(gamma), FP(t0), FP(kappa), cholM
+        eps_f, FP(target_accept), FP(gamma), FP(t0), FP(kappa), cholM
     )
 end
 
@@ -96,11 +120,15 @@ function _dual_average_update(
     return exp(log_ε), exp(log_ε_bar_new), H_bar_new
 end
 
+#= AbstractMCMC calls this through `step_warmup` when `num_warmup > 0` and
+passes `num_warmup` along. Newer versions (5.18) do so even for
+`num_warmup == 0`, so the keyword, not the hook, decides `is_warmup`. =#
 function AbstractMCMC.step(
     rng::Random.AbstractRNG,
     model::DensityModel,
     sampler::AdaptiveMALASampler{FP};
     initial_params=nothing,
+    num_warmup::Int=0,
     kwargs...,
 ) where {FP}
     x = if initial_params !== nothing
@@ -113,7 +141,7 @@ function AbstractMCMC.step(
     grad = copy(model.grad_logdensity(x))
     ws = MALA.MALAWorkspace(x)
     noise, noise_host = _make_noise_buffer(x, FP, model.dim)
-    trans = AdaptiveMALATransition(x, logp_val, true, sampler.epsilon_init, true)
+    trans = AdaptiveMALATransition(x, logp_val, true, sampler.epsilon_init, num_warmup > 0)
     state = AdaptiveMALAState(
         x,
         logp_val,
@@ -130,12 +158,33 @@ function AbstractMCMC.step(
     return trans, state
 end
 
+# Warmup transitions adapt the step size; later ones use the averaged `epsilon_bar`.
+function AbstractMCMC.step_warmup(
+    rng::Random.AbstractRNG,
+    model::DensityModel,
+    sampler::AdaptiveMALASampler,
+    state::AdaptiveMALAState;
+    kwargs...,
+)
+    return _adaptive_mala_step(rng, model, sampler, state, true)
+end
+
 function AbstractMCMC.step(
+    rng::Random.AbstractRNG,
+    model::DensityModel,
+    sampler::AdaptiveMALASampler,
+    state::AdaptiveMALAState;
+    kwargs...,
+)
+    return _adaptive_mala_step(rng, model, sampler, state, false)
+end
+
+function _adaptive_mala_step(
     rng::Random.AbstractRNG,
     user_model::DensityModel,
     sampler::AdaptiveMALASampler{FP},
-    state::AdaptiveMALAState;
-    kwargs...,
+    state::AdaptiveMALAState,
+    in_warmup::Bool,
 ) where {FP}
     model, logp_x, grad_x = if _prepped_for(state.model, user_model)
         state.model, state.logp, state.grad
@@ -143,8 +192,6 @@ function AbstractMCMC.step(
         m = _prepare_model(user_model, state.x)
         m, FP(m.logdensity(state.x)), copy(m.grad_logdensity(state.x))
     end
-    D = model.dim
-    in_warmup = state.step < sampler.n_warmup
     ε = in_warmup ? state.epsilon : state.epsilon_bar
 
     ξ = _randn_like!(rng, state.noise, state.noise_host)
@@ -205,11 +252,9 @@ for TKey in (Symbol, VarName)
         state::AdaptiveMALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
-        discard_warmup=false,
         kwargs...,
     )
-        filtered = discard_warmup ? filter(s -> !s.is_warmup, samples) : samples
-        N = length(filtered)
+        N = length(samples)
         D = model.dim
         FP = typeof(sampler.epsilon_init)
 
@@ -220,7 +265,7 @@ for TKey in (Symbol, VarName)
         is_warmup = Vector{Bool}(undef, N)
 
         for i in 1:N
-            s = filtered[i]
+            s = samples[i]
             vals[i, :] .= s.x
             logp[i] = s.logp
             accepted[i] = s.accepted

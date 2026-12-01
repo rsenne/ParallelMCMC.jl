@@ -9,7 +9,30 @@ function AbstractMCMC.sample(
     chain_type::Type=VNChain,
     kwargs...,
 )
-    return AbstractMCMC.mcmcsample(rng, model, sampler, N_or_isdone; chain_type, kwargs...)
+    return AbstractMCMC.mcmcsample(
+        rng, model, sampler, N_or_isdone; chain_type, _warmup_kwargs(sampler; kwargs...)...
+    )
+end
+
+#= `AdaptiveMALASampler` adapts only in `step_warmup`, so it defaults to 1000
+warmup transitions. The initial point comes from `step_warmup` too, so
+discarding everything before the tuned step size takes `num_warmup + 1`
+samples. AbstractMCMC's own default, `discard_initial = num_warmup`, would keep
+the last warmup transition as the first draw. =#
+_warmup_kwargs(::Union{MALASampler,ParallelMALASampler}; kwargs...) = kwargs
+function _warmup_kwargs(
+    ::AdaptiveMALASampler;
+    num_warmup::Int=1000,
+    discard_initial::Int=num_warmup > 0 ? num_warmup + 1 : 0,
+    kwargs...,
+)
+    haskey(kwargs, :discard_warmup) && throw(
+        ArgumentError(
+            "`discard_warmup` was removed: `sample` now discards the warmup of an " *
+            "`AdaptiveMALASampler` by default. Pass `discard_initial=0` to keep it.",
+        ),
+    )
+    return (; num_warmup, discard_initial, kwargs...)
 end
 
 function AbstractMCMC.sample(
@@ -25,7 +48,14 @@ function AbstractMCMC.sample(
     cache = sampler isa ParallelMALASampler ? SampleCache() : nothing
     return with(SAMPLE_CACHE => cache) do
         return AbstractMCMC.mcmcsample(
-            rng, model, sampler, parallel, N, nchains; chain_type, kwargs...
+            rng,
+            model,
+            sampler,
+            parallel,
+            N,
+            nchains;
+            chain_type,
+            _warmup_kwargs(sampler; kwargs...)...,
         )
     end
 end
