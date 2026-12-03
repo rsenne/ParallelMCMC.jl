@@ -55,8 +55,6 @@ function _warmup_kwargs(
     end
     if num_warmup === nothing
         num_warmup = 1000
-        #= The warmup is the initial point plus `num_warmup` transitions. Reject a
-        default warmup that fills the whole chain, and say the 1000 is a default. =#
         if discard_initial !== nothing && N isa Integer
             nsteps = get(kwargs, :thinning, 1) * (N - 1) + discard_initial + 1
             nsteps > num_warmup + 1 || throw(
