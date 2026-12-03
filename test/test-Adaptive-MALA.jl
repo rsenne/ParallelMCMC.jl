@@ -286,6 +286,29 @@ end
     @test_throws "num_warmup=1000" sample(
         model, sampler, 50; discard_initial=20, progress=false
     )
+    # The initial point and 1000 warmup transitions fill 1001 draws.
+    @test_throws "num_warmup=1000" sample(
+        model, sampler, 1001; discard_initial=0, progress=false
+    )
+    chain = sample(
+        MersenneTwister(6), model, sampler, 1002; discard_initial=0, progress=false
+    )
+    @test count(!, chain[:is_warmup]) == 1
+end
+
+@testset "chains accept a non-Int thinning" begin
+    # AbstractMCMC leaves `thinning` untyped, so it can reach `bundle_samples` as an Int32.
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    chain = sample(
+        MersenneTwister(16),
+        model,
+        MALASampler(0.2),
+        5;
+        discard_initial=3,
+        thinning=Int32(2),
+        progress=false,
+    )
+    @test collect(parent(FlexiChains.iter_indices(chain))) == 4:2:12
 end
 
 @testset "sample() resumes a tuned chain without warming up again" begin

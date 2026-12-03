@@ -126,13 +126,6 @@ function _dual_average_update(
     return exp(log_ε), exp(log_ε_bar_new), H_bar_new
 end
 
-#= The state keeps `num_warmup`, and the first `num_warmup` transitions adapt
-whether AbstractMCMC calls `step` or `step_warmup`. Keying adaptation on the
-hook went wrong on resumed chains, where AbstractMCMC before 5.18 calls
-`step_warmup` once even with `num_warmup == 0`, and under
-`AbstractMCMC.steps`, which never calls it. The default stays 0 because
-AbstractMCMC before 5.13 calls `step` without the keyword when
-`num_warmup == 0`. =#
 function AbstractMCMC.step(
     rng::Random.AbstractRNG,
     model::DensityModel,
@@ -246,8 +239,8 @@ for TKey in (Symbol, VarName)
         state::AdaptiveMALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
-        discard_initial::Int=0,
-        thinning::Int=1,
+        discard_initial::Integer=0,
+        thinning::Integer=1,
         kwargs...,
     )
         N = length(samples)

@@ -203,7 +203,7 @@ baseline = sample(model, AdaptiveMALASampler(0.1), 100;
                   num_warmup=500, chain_type=VNChain)
 
 # Read off the frozen step size from the last internal value
-eps_tuned = baseline[end, :step_size, 1]
+eps_tuned = last(baseline[:step_size])
 
 # Step 2: run DEER with the tuned step size
 chain = sample(model, ParallelMALASampler(eps_tuned; T=64, backend=AutoEnzyme()), 2_000;

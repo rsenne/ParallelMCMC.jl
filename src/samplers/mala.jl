@@ -146,8 +146,8 @@ for TKey in (Symbol, VarName)
         state::MALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
-        discard_initial::Int=0,
-        thinning::Int=1,
+        discard_initial::Integer=0,
+        thinning::Integer=1,
         kwargs...,
     )
         N = length(samples)

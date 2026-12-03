@@ -55,14 +55,15 @@ function _warmup_kwargs(
     end
     if num_warmup === nothing
         num_warmup = 1000
-        # AbstractMCMC rejects this too, without saying the 1000 is only a default.
+        #= The warmup is the initial point plus `num_warmup` transitions. Reject a
+        default warmup that fills the whole chain, and say the 1000 is a default. =#
         if discard_initial !== nothing && N isa Integer
             nsteps = get(kwargs, :thinning, 1) * (N - 1) + discard_initial + 1
-            nsteps >= num_warmup || throw(
+            nsteps > num_warmup + 1 || throw(
                 ArgumentError(
-                    "`sample` defaults to `num_warmup=$num_warmup`, more than the " *
-                    "$nsteps steps this chain takes with `discard_initial=" *
-                    "$discard_initial`. Pass `num_warmup` explicitly.",
+                    "`sample` defaults to `num_warmup=$num_warmup`, which leaves no " *
+                    "draws after warmup in the $nsteps steps this chain takes with " *
+                    "`discard_initial=$discard_initial`. Pass `num_warmup` explicitly.",
                 ),
             )
         end

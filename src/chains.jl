@@ -4,8 +4,8 @@ function _construct_flexichain(
     internals::NamedTuple,
     param_names::Any,
     model::DensityModel;
-    discard_initial::Int=0,
-    thinning::Int=1,
+    discard_initial::Integer=0,
+    thinning::Integer=1,
 ) where {TKey}
     # Wrap user-supplied names in `Parameter`. This allows people to specify, e.g.,
     # `param_names=(:x, :y, :z=>(2,))` without faffing with `Parameter` themselves. Also
@@ -38,10 +38,11 @@ function _construct_flexichain(
     end
 
     # Number iterations as AbstractMCMC counts steps, with the initial point as step 1.
+    first_iter = Int(discard_initial) + 1
     iter_indices = if thinning == 1
-        (discard_initial + 1):(discard_initial + N)
+        first_iter:(first_iter + N - 1)
     else
-        range(discard_initial + 1; step=thinning, length=N)
+        range(first_iter; step=Int(thinning), length=N)
     end
 
     arr = reshape(vals, N, 1, D)
