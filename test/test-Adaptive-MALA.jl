@@ -82,13 +82,15 @@ end
     @test trans.step_size == sampler.epsilon_init
     @test trans.is_warmup == true
     @test state.step == 0
+    @test state.num_warmup == 10
     @test state.epsilon == sampler.epsilon_init
     @test state.epsilon_bar == sampler.epsilon_init
     @test state.workspace isa MALA.MALAWorkspace
 
     # Without warmup the initial point is an ordinary sample.
-    trans0, _ = ParallelMCMC.AbstractMCMC.step(MersenneTwister(42), model, sampler)
+    trans0, state0 = ParallelMCMC.AbstractMCMC.step(MersenneTwister(42), model, sampler)
     @test trans0.is_warmup == false
+    @test state0.num_warmup == 0
 end
 
 @testset "AdaptiveMALASampler initial step respects initial_params" begin
@@ -265,11 +267,124 @@ end
     @test vec(chain[@vn(x)])[1] == ones(2)
 end
 
-@testset "sample() rejects the removed discard_warmup keyword" begin
+@testset "sample() rejects the removed warmup keywords" begin
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
     @test_throws "discard_warmup" sample(
         model, AdaptiveMALASampler(0.2), 10; discard_warmup=true, progress=false
     )
+    @test_throws "n_warmup" sample(
+        model, AdaptiveMALASampler(0.2), 10; n_warmup=5, progress=false
+    )
+end
+
+@testset "sample() names the default warmup when the chain is too short for it" begin
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    @test_throws "num_warmup=1000" sample(
+        model, sampler, 50; discard_initial=0, progress=false
+    )
+    @test_throws "num_warmup=1000" sample(
+        model, sampler, 50; discard_initial=20, progress=false
+    )
+end
+
+@testset "sample() resumes a tuned chain without warming up again" begin
+    AbstractMCMC = ParallelMCMC.AbstractMCMC
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    n_w, N = 20, 15
+
+    # Later steps reuse the state's buffers, so build the tuned state twice.
+    function tuned_chain()
+        rng = MersenneTwister(12)
+        _, state = AbstractMCMC.step(rng, model, sampler; num_warmup=n_w)
+        for _ in 1:n_w
+            _, state = AbstractMCMC.step(rng, model, sampler, state)
+        end
+        return rng, state
+    end
+
+    rng, state = tuned_chain()
+    expected = map(1:N) do _
+        t, state = AbstractMCMC.step(rng, model, sampler, state)
+        t
+    end
+
+    rng, tuned = tuned_chain()
+    got = sample(
+        rng, model, sampler, N; initial_state=tuned, chain_type=Any, progress=false
+    )
+    @test length(got) == N
+    @test !any(t.is_warmup for t in got)
+    @test all(t.step_size == tuned.epsilon_bar for t in got)
+    @test [t.x for t in got] == [t.x for t in expected]
+
+    @test_throws "initial_state" sample(
+        model, sampler, N; initial_state=tuned, num_warmup=5, progress=false
+    )
+end
+
+@testset "sample() resumes a chain partway through its warmup" begin
+    AbstractMCMC = ParallelMCMC.AbstractMCMC
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+
+    rng = MersenneTwister(13)
+    _, state = AbstractMCMC.step(rng, model, sampler; num_warmup=10)
+    for _ in 1:4
+        _, state = AbstractMCMC.step(rng, model, sampler, state)
+    end
+    got = sample(
+        rng, model, sampler, 12; initial_state=state, chain_type=Any, progress=false
+    )
+    @test [t.is_warmup for t in got] == [trues(6); falses(6)]
+end
+
+@testset "AbstractMCMC.steps adapts the step size" begin
+    AbstractMCMC = ParallelMCMC.AbstractMCMC
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    sampler = AdaptiveMALASampler(0.2)
+    n_w = 20
+
+    it = AbstractMCMC.steps(MersenneTwister(14), model, sampler; num_warmup=n_w)
+    ts = collect(Iterators.take(it, n_w + 11))
+    @test [t.is_warmup for t in ts] == [trues(n_w + 1); falses(10)]
+    @test !all(==(sampler.epsilon_init), [t.step_size for t in ts[2:(n_w + 1)]])
+    @test all(==(ts[end].step_size), [t.step_size for t in ts[(n_w + 2):end]])
+
+    # Without `num_warmup` it does not adapt.
+    ts = collect(Iterators.take(AbstractMCMC.steps(MersenneTwister(14), model, sampler), 5))
+    @test !any(t.is_warmup for t in ts)
+    @test all(t.step_size == sampler.epsilon_init for t in ts)
+end
+
+@testset "chain iterations count the discarded and thinned steps" begin
+    model = DensityModel(logp_adapt, gradlogp_adapt, 2)
+    iters(chain) = collect(parent(FlexiChains.iter_indices(chain)))
+
+    chain = sample(
+        MersenneTwister(15),
+        model,
+        AdaptiveMALASampler(0.2),
+        10;
+        num_warmup=20,
+        progress=false,
+    )
+    @test iters(chain) == 22:31
+
+    chain = sample(
+        MersenneTwister(15),
+        model,
+        MALASampler(0.2),
+        10;
+        discard_initial=5,
+        thinning=3,
+        progress=false,
+    )
+    @test iters(chain) == 6:3:33
+
+    chain = sample(MersenneTwister(15), model, MALASampler(0.2), 10; progress=false)
+    @test iters(chain) == 1:10
 end
 
 @testset "sample() with chain_type=Chains" begin

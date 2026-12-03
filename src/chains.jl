@@ -3,7 +3,9 @@ function _construct_flexichain(
     vals::AbstractMatrix{<:Real},
     internals::NamedTuple,
     param_names::Any,
-    model::DensityModel,
+    model::DensityModel;
+    discard_initial::Int=0,
+    thinning::Int=1,
 ) where {TKey}
     # Wrap user-supplied names in `Parameter`. This allows people to specify, e.g.,
     # `param_names=(:x, :y, :z=>(2,))` without faffing with `Parameter` themselves. Also
@@ -35,8 +37,17 @@ function _construct_flexichain(
         end
     end
 
+    # Number iterations as AbstractMCMC counts steps, with the initial point as step 1.
+    iter_indices = if thinning == 1
+        (discard_initial + 1):(discard_initial + N)
+    else
+        range(discard_initial + 1; step=thinning, length=N)
+    end
+
     arr = reshape(vals, N, 1, D)
-    param_chain = FlexiChains.FlexiChain{TKey}(arr, Tuple(wrapped_param_names))
+    param_chain = FlexiChains.FlexiChain{TKey}(
+        arr, Tuple(wrapped_param_names); iter_indices
+    )
 
     isempty(internals) && return param_chain
 
@@ -49,7 +60,7 @@ function _construct_flexichain(
     extras = OrderedDict{FlexiChains.ParameterOrExtra{<:TKey},AbstractArray}(
         FlexiChains.Extra(name) => internals[name] for name in keys(internals)
     )
-    extra_chain = FlexiChains.FlexiChain{TKey}(N, 1, extras)
+    extra_chain = FlexiChains.FlexiChain{TKey}(N, 1, extras; iter_indices)
 
     return merge(param_chain, extra_chain)
 end

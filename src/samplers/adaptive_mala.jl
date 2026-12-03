@@ -18,6 +18,11 @@ returns 500 draws, all taken with the tuned step size. Pass `discard_initial=0`
 to keep the initial point and the warmup transitions; the number of samples
 then counts them. With `num_warmup=0` the step size stays at `epsilon_init`.
 
+The chain state stores `num_warmup`. A chain resumed with `initial_state`
+finishes whatever warmup its state has left and discards nothing by default.
+`AbstractMCMC.step` and `AbstractMCMC.steps` also take `num_warmup`, but
+default it to 0, so pass it to adapt there.
+
 `gamma`, `t0`, and `kappa` control the dual-averaging schedule. Their defaults
 are usually a better starting point than manual adjustment. `cholM` has the
 same preconditioning meaning as in [`MALASampler`](@ref).
@@ -78,6 +83,7 @@ struct AdaptiveMALAState{
     epsilon_bar::FP
     H_bar::FP
     step::Int
+    num_warmup::Int
     workspace::W
     noise::NV
     noise_host::H
@@ -120,9 +126,13 @@ function _dual_average_update(
     return exp(log_ε), exp(log_ε_bar_new), H_bar_new
 end
 
-#= AbstractMCMC calls this through `step_warmup` when `num_warmup > 0` and
-passes `num_warmup` along. Newer versions (5.18) do so even for
-`num_warmup == 0`, so the keyword, not the hook, decides `is_warmup`. =#
+#= The state keeps `num_warmup`, and the first `num_warmup` transitions adapt
+whether AbstractMCMC calls `step` or `step_warmup`. Keying adaptation on the
+hook went wrong on resumed chains, where AbstractMCMC before 5.18 calls
+`step_warmup` once even with `num_warmup == 0`, and under
+`AbstractMCMC.steps`, which never calls it. The default stays 0 because
+AbstractMCMC before 5.13 calls `step` without the keyword when
+`num_warmup == 0`. =#
 function AbstractMCMC.step(
     rng::Random.AbstractRNG,
     model::DensityModel,
@@ -131,6 +141,7 @@ function AbstractMCMC.step(
     num_warmup::Int=0,
     kwargs...,
 ) where {FP}
+    num_warmup >= 0 || throw(ArgumentError("num_warmup must be ≥ 0, got $num_warmup"))
     x = if initial_params !== nothing
         copy(initial_params)
     else
@@ -150,6 +161,7 @@ function AbstractMCMC.step(
         sampler.epsilon_init,
         zero(FP),
         0,
+        num_warmup,
         ws,
         noise,
         noise_host,
@@ -159,33 +171,14 @@ function AbstractMCMC.step(
 end
 
 # Warmup transitions adapt the step size; later ones use the averaged `epsilon_bar`.
-function AbstractMCMC.step_warmup(
-    rng::Random.AbstractRNG,
-    model::DensityModel,
-    sampler::AdaptiveMALASampler,
-    state::AdaptiveMALAState;
-    kwargs...,
-)
-    return _adaptive_mala_step(rng, model, sampler, state, true)
-end
-
 function AbstractMCMC.step(
-    rng::Random.AbstractRNG,
-    model::DensityModel,
-    sampler::AdaptiveMALASampler,
-    state::AdaptiveMALAState;
-    kwargs...,
-)
-    return _adaptive_mala_step(rng, model, sampler, state, false)
-end
-
-function _adaptive_mala_step(
     rng::Random.AbstractRNG,
     user_model::DensityModel,
     sampler::AdaptiveMALASampler{FP},
-    state::AdaptiveMALAState,
-    in_warmup::Bool,
+    state::AdaptiveMALAState;
+    kwargs...,
 ) where {FP}
+    in_warmup = state.step < state.num_warmup
     model, logp_x, grad_x = if _prepped_for(state.model, user_model)
         state.model, state.logp, state.grad
     else
@@ -236,6 +229,7 @@ function _adaptive_mala_step(
         ε_bar_new,
         H_bar_new,
         m_new,
+        state.num_warmup,
         state.workspace,
         state.noise,
         state.noise_host,
@@ -252,6 +246,8 @@ for TKey in (Symbol, VarName)
         state::AdaptiveMALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
+        discard_initial::Int=0,
+        thinning::Int=1,
         kwargs...,
     )
         N = length(samples)
@@ -274,6 +270,8 @@ for TKey in (Symbol, VarName)
         end
 
         internals = (logp=logp, accepted=accepted, step_size=step_size, is_warmup=is_warmup)
-        return _construct_flexichain($TKey, vals, internals, param_names, model)
+        return _construct_flexichain(
+            $TKey, vals, internals, param_names, model; discard_initial, thinning
+        )
     end
 end

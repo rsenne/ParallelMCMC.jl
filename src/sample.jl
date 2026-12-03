@@ -10,20 +10,27 @@ function AbstractMCMC.sample(
     kwargs...,
 )
     return AbstractMCMC.mcmcsample(
-        rng, model, sampler, N_or_isdone; chain_type, _warmup_kwargs(sampler; kwargs...)...
+        rng,
+        model,
+        sampler,
+        N_or_isdone;
+        chain_type,
+        _warmup_kwargs(sampler, N_or_isdone; kwargs...)...,
     )
 end
 
-#= `AdaptiveMALASampler` adapts only in `step_warmup`, so it defaults to 1000
-warmup transitions. The initial point comes from `step_warmup` too, so
-discarding everything before the tuned step size takes `num_warmup + 1`
-samples. AbstractMCMC's own default, `discard_initial = num_warmup`, would keep
-the last warmup transition as the first draw. =#
-_warmup_kwargs(::Union{MALASampler,ParallelMALASampler}; kwargs...) = kwargs
+#= `AdaptiveMALASampler` defaults to 1000 warmup transitions after the initial
+point, so discarding everything before the tuned step size takes
+`num_warmup + 1` samples. AbstractMCMC's own default,
+`discard_initial = num_warmup`, would keep the last warmup transition as the
+first draw. =#
+_warmup_kwargs(::Union{MALASampler,ParallelMALASampler}, _; kwargs...) = kwargs
 function _warmup_kwargs(
-    ::AdaptiveMALASampler;
-    num_warmup::Int=1000,
-    discard_initial::Int=num_warmup > 0 ? num_warmup + 1 : 0,
+    ::AdaptiveMALASampler,
+    N;
+    num_warmup::Union{Nothing,Int}=nothing,
+    discard_initial::Union{Nothing,Int}=nothing,
+    initial_state=nothing,
     kwargs...,
 )
     haskey(kwargs, :discard_warmup) && throw(
@@ -32,6 +39,35 @@ function _warmup_kwargs(
             "`AdaptiveMALASampler` by default. Pass `discard_initial=0` to keep it.",
         ),
     )
+    haskey(kwargs, :n_warmup) && throw(
+        ArgumentError("`n_warmup` was removed. Pass `num_warmup` to `sample` instead.")
+    )
+    # A resumed chain carries on with the warmup its state was started with.
+    if initial_state !== nothing
+        num_warmup in (nothing, 0) || throw(
+            ArgumentError(
+                "`num_warmup` cannot be combined with `initial_state`: the state " *
+                "already holds its warmup length and continues it.",
+            ),
+        )
+        discard_initial = something(discard_initial, 0)
+        return (; num_warmup=0, discard_initial, initial_state, kwargs...)
+    end
+    if num_warmup === nothing
+        num_warmup = 1000
+        # AbstractMCMC rejects this too, without saying the 1000 is only a default.
+        if discard_initial !== nothing && N isa Integer
+            nsteps = get(kwargs, :thinning, 1) * (N - 1) + discard_initial + 1
+            nsteps >= num_warmup || throw(
+                ArgumentError(
+                    "`sample` defaults to `num_warmup=$num_warmup`, more than the " *
+                    "$nsteps steps this chain takes with `discard_initial=" *
+                    "$discard_initial`. Pass `num_warmup` explicitly.",
+                ),
+            )
+        end
+    end
+    discard_initial = something(discard_initial, num_warmup > 0 ? num_warmup + 1 : 0)
     return (; num_warmup, discard_initial, kwargs...)
 end
 
@@ -55,7 +91,7 @@ function AbstractMCMC.sample(
             N,
             nchains;
             chain_type,
-            _warmup_kwargs(sampler; kwargs...)...,
+            _warmup_kwargs(sampler, N; kwargs...)...,
         )
     end
 end
