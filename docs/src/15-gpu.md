@@ -186,7 +186,9 @@ A `CuArray` as `initial_params` fails, because the sampler also calls `logp` dir
 Notice that we never wrote a gradient or an HVP.
 ParallelMCMC traces your log-density and differentiates it with Enzyme inside Reactant, so both come from `logp` and `logp_batch`.
 For the same reason the sampler needs no `backend`; you can pass `backend=AutoReactant()`, but it already uses Reactant for the HVP.
-The catch is that the log-density must be traceable by Reactant, which rules out, for example, branches on the values of `β`.
+The catch is that Reactant has to trace the log-density, so a plain `if` on the values of `β` fails.
+Write such branches with `ifelse` instead, broadcasting it in `logp_batch`, or use Reactant's `@trace if` in `logp`.
+Indexing a single element, as in `β[1]`, also fails unless you wrap it in `Reactant.@allowscalar`.
 
 ### Compile time
 
