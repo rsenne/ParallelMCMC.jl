@@ -8,14 +8,15 @@ Our goal is to sample from the following distribution:
 \log p(x) = -\frac{1}{2}\left(\frac{x_1^2}{100} + \left(x_2 + 0.1\, x_1^2 - 1\right)^2\right).
 ```
 
-Its Hessian changes with $x$, so it tests the Hessian-vector products in a way that a Gaussian target would not, as a Gaussian's Hessian is constant in $x$.
+Its Hessian changes with $x$, so it tests the Hessian-vector products in a way that the Gaussian target [on the start page](@ref index-gaussian) would not, as a Gaussian's Hessian is constant in $x$.
 
-## Installation
+## Setup
 
 Before we can sample, we need to install the necessary packages.
 We of course will need ParallelMCMC, but Parallel MALA also needs Hessian-vector products of the log-density.
-You can write these yourself, but often it is more convenient to get them from an automatic differentiation (AD) backend.
-ParallelMCMC does not depend on any AD package, so you must load the one you want; this guide uses ForwardDiff.
+You can write these yourself [like we did before](@ref index-gaussian), but often it is more convenient to get them from an automatic differentiation (AD) backend.
+
+ParallelMCMC does not have a hard dependency on any AD package, so you must load the one you want; this guide uses ForwardDiff.
 
 ```julia-repl
 pkg> add ParallelMCMC ADTypes ForwardDiff FlexiChains AbstractMCMC
@@ -31,7 +32,7 @@ using AbstractMCMC: MCMCThreads
 
 ## Define the target
 
-A [`DensityModel`](@ref) needs a log-density, a gradient, and the number of unconstrained parameters.
+A [`DensityModel`](@ref) at minimum needs a log-density, a gradient, and the number of unconstrained parameters.
 The log-density may omit its normalizing constant.
 
 ```@example gs
@@ -49,8 +50,9 @@ model = DensityModel(banana_logdensity, banana_gradient, 2; param_names=[:x1, :x
 nothing # hide
 ```
 
+For now, we only specify the gradient (and not the HVP) as our immediate task is to tune the step size for MALA, which only requires the gradient.
 The gradient here is written by hand, but it does not have to be.
-[Defining models](12-models.md) shows how to get it from an AD backend instead.
+[Defining models](@ref defining-models) shows how to get it from an AD backend instead.
 
 ## Tune the step size
 
@@ -81,14 +83,15 @@ After warmup the step size is fixed, so we take the last value of `:step_size`, 
 ## Run parallel MALA
 
 We can now pass the tuned step size to [`ParallelMALASampler`](@ref).
-The model has no hand-written Hessian-vector product, so `backend=AutoForwardDiff()` tells the sampler to compute one by differentiating `banana_gradient`.
+This is the point where we need to specify how to calculate the HVP.
+Since the model has no hand-written HVP, we specify `backend=AutoForwardDiff()` to instruct the sampler to compute one by differentiating `banana_gradient`.
 
 ```@example gs
 sampler = ParallelMALASampler(epsilon; T=64, backend=AutoForwardDiff())
 chain = sample(MersenneTwister(43), model, sampler, 2_000; initial_params=zeros(2))
 ```
 
-`T=64` sets how many transitions DEER solves together; `sample` still returns 2,000 samples.
+`T=64` sets how many transitions DEER solves together; this is independent of the total number of samples collected, which is still 2,000.
 
 ## Choose `T` and the DEER controls
 
@@ -97,9 +100,10 @@ Each DEER iteration updates all `T` states of a block at once, and the solve usu
 In our tests on a logistic regression with 25 parameters, a block of 64 transitions took 12 to 16 iterations, while a block of 4096 took 23 to 31.
 [Zoltowski et al. (2025)](https://arxiv.org/abs/2508.18413) saw the same thing on a GPU, where whole chains of up to 64,000 MALA transitions converged in tens of iterations.
 
-This means a longer block needs far fewer sequential steps per sample, and on a GPU the default `T=64` leaves most of that unused.
-The limits are memory and the size of the GPU: once evaluating the model at `T` states takes noticeably longer than at one state, a longer block stops paying off.
-A CPU has much less room for parallel work, so there a long block mostly adds work.
+This means that, *per sample,* a longer block needs far fewer sequential steps.
+On a GPU the default `T=64` leaves most of the available parallelism unused.
+Ultimately, we are limited by the memory and size of the GPU: once evaluating the model at `T` states takes noticeably longer than at one state, a longer block stops paying off.
+(On the other hand, a CPU has much less room for parallel work, so there a long block mostly adds work.)
 
 A simple way to choose `T` is to get the model sampling correctly with the default, then double `T` and time `sample` until it stops getting faster.
 In exact arithmetic the solve finishes within `T` iterations, so `maxiter` only comes into play once `T` is larger than it.
@@ -108,15 +112,15 @@ The other keywords control the solve:
 
 - `jacobian=:stoch_diag`, the default, estimates the diagonal of each transition's Jacobian with `probes` random vectors. Each extra probe makes the estimate less noisy and costs one more Jacobian-vector product per transition.
 - `jacobian=:diag` computes the diagonal exactly with one Jacobian-vector product per parameter. Use it to check results on small models.
-- `jacobian_damping` and `jacobian_clip` scale and clip the Jacobian diagonal before each scan. The defaults suit most targets; for multimodal targets, try `jacobian_damping=0.5`. See [Damping and clipping the Jacobian](20-algorithms.md#Damping-and-clipping-the-Jacobian).
+- `jacobian_damping` and `jacobian_clip` scale and clip the Jacobian diagonal before each scan. The defaults suit most targets; for multimodal targets, try `jacobian_damping=0.5`. See [Damping and clipping the Jacobian](@ref damping-clipping-jacobian).
 - `maxiter`, `tol_abs`, and `tol_rel` decide when the solve stops. See [`ParallelMALASampler`](@ref) for the exact rule.
 
 If a block reaches `maxiter` before it meets the tolerances, the sampler still returns its states as samples and logs one warning for the run.
-[Troubleshooting](16-troubleshooting.md) explains what to try.
+[Troubleshooting](@ref troubleshooting) explains what to try in such a case.
 
 ## Use the returned chain
 
-`sample` returns a [FlexiChains](https://pysm.dev/FlexiChains.jl/) chain.
+`sample` returns a [FlexiChains](https://juliabayes.org/FlexiChains.jl/) chain.
 Index it with the parameter names from the model, as in `chain[:x1]`, and use `chain[:logp]` to get the log-density of each sample.
 
 ## Run several chains
@@ -150,5 +154,5 @@ ess(chains)
 rhat(chains)
 ```
 
-`initial_params` now holds one starting point per chain.
+When sampling with multiple chains, `initial_params` should now contain one starting point per chain.
 Each chain runs on its own thread and still solves blocks of `T` transitions with DEER.

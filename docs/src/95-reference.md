@@ -19,7 +19,7 @@ Loading LogDensityProblems adds a second constructor:
 DensityModel(::Any)
 ```
 
-See [Defining models](12-models.md) for examples and the meanings of the derivative arguments.
+See [Defining models](@ref defining-models) for examples and the meanings of the derivative arguments.
 
 ## Samplers
 

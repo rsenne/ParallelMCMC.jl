@@ -63,7 +63,7 @@ s^{(i+1)}_t = J_t s^{(i+1)}_{t-1} + u_t,
 All $J_t$ and $u_t$ values depend only on the old guess, so they can be evaluated together.
 The remaining affine recursion can be solved by an associative scan rather than a serial loop.
 
-### Damping and clipping the Jacobian
+### [Damping and clipping the Jacobian](@id damping-clipping-jacobian)
 
 When many diagonal entries of $J_t$ exceed 1 in magnitude, the affine recursion amplifies errors along the trajectory, and the iterates can wander far from the solution or overflow.
 Zoltowski et al. (2025) [^1] handle this by changing the Jacobian estimate before the scan:
@@ -157,8 +157,8 @@ After each update, DEER compares the largest elementwise change with a mixed abs
 
 ```math
 \max |S^{(i+1)} - S^{(i)}|
-\leq \texttt{tol_abs}
-+ \texttt{tol_rel}\,\max |S^{(i+1)}|.
+\leq \texttt{tol\_abs}
++ \texttt{tol\_rel}\,\max |S^{(i+1)}|.
 ```
 
 The solve stops when this condition holds or after `maxiter` iterations.
