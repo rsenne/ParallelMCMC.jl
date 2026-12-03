@@ -87,11 +87,11 @@ See [the FlexiChains.jl docs](https://pysm.dev/FlexiChains.jl/) for more informa
 ### Sequential MALA baseline
 
 ```julia
-sampler = AdaptiveMALASampler(0.1; n_warmup=500)
+sampler = AdaptiveMALASampler(0.1)
 
 chain = sample(model, sampler, 2_000;
+               num_warmup=500,
                chain_type=VNChain,
-               discard_warmup=true,
                progress=true)
 ```
 
