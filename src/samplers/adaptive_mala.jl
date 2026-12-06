@@ -4,6 +4,18 @@
 
 Create a sequential MALA sampler with dual-averaging step-size adaptation.
 
+Adaptation begins at the positive step size `epsilon_init`, targets the
+acceptance probability `target_accept`, and stops after the `num_warmup` warmup
+transitions that `sample` takes (1000 by default). The averaged step size is
+then held fixed. `sample` leaves the initial point and the warmup out of the
+returned chain; pass `discard_initial=0` to keep them.
+
+`gamma`, `t0`, and `kappa` control the dual-averaging schedule. Their defaults
+are usually a better starting point than manual adjustment. `cholM` has the
+same preconditioning meaning as in [`MALASampler`](@ref).
+
+The chain stores `:logp`, `:accepted`, `:step_size`, and `:is_warmup` as extra
+fields.
 This sampler is a convenient way to choose an `epsilon` for
 [`ParallelMALASampler`](@ref).
 """
