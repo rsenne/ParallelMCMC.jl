@@ -102,6 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a chain resumed with `initial_state` continues its own warmup and
   discards nothing by default. `AbstractMCMC.step` and `AbstractMCMC.steps`
   take `num_warmup` too, with a default of 0.
+- With `num_warmup > 0`, `sample` drops the initial point and all `num_warmup`
+  warmup transitions for `MALASampler` and `ParallelMALASampler` too, as it
+  does for `AdaptiveMALASampler`. These two used AbstractMCMC's default,
+  `discard_initial = num_warmup`, which kept the last warmup transition, so the
+  same `num_warmup` started their chains one step earlier.
 - FlexiChains compat is now `0.7`. FlexiChains 0.7 takes its `VarName` from
   VarNames.jl, so `VNChain` is a `FlexiChain{VarNames.VarName}`. The
   `@varname` macro is no longer exported there; use `@vn`.
