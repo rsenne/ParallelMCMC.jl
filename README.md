@@ -24,9 +24,14 @@
 ## What this package does
 
 ParallelMCMC.jl parallelizes Markov chain Monte Carlo *within* a single chain.
-Its main sampler draws the random numbers for a block of MALA transitions in advance, then solves for every state in the block at once with DEER.
-This pays off when evaluating the target and its derivatives is expensive enough to keep parallel hardware busy.
+Its main sampler draws the random numbers for a block of MALA transitions in advance, then solves for every state in the block at once with DEER, a Newton method whose linear solves are parallel scans.
+Running several chains at once also works, but it is experimental (see [Run several chains](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/#Run-several-chains)).
+
+Parallel MALA does more total work than sequential MALA, so it pays off only when evaluating the target and its derivatives is expensive enough to keep parallel hardware busy.
+In practice that means a GPU.
 For small targets on a CPU, ordinary sequential MALA is usually faster.
+The DEER solve runs on a single thread there, so expect a speedup on the CPU only if a batched log density hands most of the work to multithreaded BLAS.
+See [Is a GPU worth it?](https://rsenne.github.io/ParallelMCMC.jl/dev/15-gpu/#gpu-worth-it) for more detail.
 
 The method is described in:
 
@@ -64,11 +69,15 @@ All three implement the [AbstractMCMC](https://github.com/TuringLang/AbstractMCM
 
 ## Quick start
 
-Install ParallelMCMC from the Julia REPL by pressing `]` and running:
+ParallelMCMC supports Julia 1.10 and later.
+Install it from the Julia REPL by pressing `]` and running:
 
 ```julia-repl
 pkg> add ParallelMCMC
 ```
+
+ParallelMCMC has no hard dependency on any AD backend or GPU package, so you only need to load the ones your model uses.
+Here we write the derivatives of a two-dimensional standard normal by hand, so ParallelMCMC is all we need.
 
 ```julia
 using ParallelMCMC, Random
@@ -83,9 +92,28 @@ chain = sample(MersenneTwister(42), model, sampler, 1_000; initial_params=zeros(
 ```
 
 `hvp(x, v)` returns $\nabla^2 \log p(x)\, v$, which DEER uses to linearize each MALA transition.
+DEER never builds the full Hessian, so the model only has to supply this product.
 The Hessian of a standard normal is $-I$, so here it is just `-v`.
 
-The [documentation](https://rsenne.github.io/ParallelMCMC.jl/dev/) covers step-size tuning, AD backends, GPU execution, and how DEER works.
+`0.5` is the MALA step size, and `T=64` makes DEER solve 64 transitions at a time.
+`T` does not change the length of the chain, so `sample` still returns 1,000 samples.
+The draws should have a mean near 0 and a standard deviation near 1:
+
+```julia
+using Statistics
+mean(chain[:x1]), std(chain[:x1])
+```
+
+If the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/)).
+
+## Useful docs
+
+- [Getting started](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/) walks through step-size tuning, running parallel MALA, and reading the result.
+- [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/) covers hand-written derivatives, automatic differentiation, batched functions, parameter names, and LogDensityProblems models.
+- [GPU execution](https://rsenne.github.io/ParallelMCMC.jl/dev/15-gpu/) explains when a GPU is worthwhile and shows a complete logistic regression example.
+- [Troubleshooting](https://rsenne.github.io/ParallelMCMC.jl/dev/16-troubleshooting/) covers common errors and failure modes.
+- [How the algorithm works](https://rsenne.github.io/ParallelMCMC.jl/dev/20-algorithms/) develops the DEER update and the diagonal parallel scan.
+- [API reference](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/) lists constructors and low-level building blocks.
 
 ## How to cite
 

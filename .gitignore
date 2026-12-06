@@ -33,3 +33,6 @@ CODEX.md
 
 # cluster job output
 /logs
+
+# generated from README.md by docs/make.jl
+docs/src/index.md

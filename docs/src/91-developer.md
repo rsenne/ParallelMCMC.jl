@@ -177,8 +177,10 @@ The CI workflow builds docs from the `docs/` project after developing the curren
 
    ```julia
    using LiveServer
-   servedocs()
+   servedocs(include_files=["README.md"], skip_files=[joinpath("docs", "src", "index.md")])
    ```
+
+   The home page is generated from `README.md` by `docs/make.jl`, so edit the README rather than `docs/src/index.md`.
 
 4. If you want the extra CI parity check, run the doctests too:
 

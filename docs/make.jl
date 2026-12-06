@@ -5,6 +5,50 @@ using Documenter.Remotes: GitHub
 
 DocMeta.setdocmeta!(ParallelMCMC, :DocTestSetup, :(using ParallelMCMC); recursive=true)
 
+# The home page is generated from the README.md, so edit the README rather than src/index.md
+function readme_to_index(readme, index)
+    out = [
+        "```@meta",
+        "CurrentModule = ParallelMCMC",
+        "EditURL = \"../../README.md\"",
+        "```",
+        "",
+    ]
+    in_code = false
+    in_html = false
+    for line in readlines(readme)
+        if startswith(line, "```")
+            if in_html
+                push!(out, "```")
+                in_html = false
+            end
+            in_code = !in_code
+            line == "```julia" && (line = "```@example index")
+        elseif !in_code
+            line = replace(
+                line,
+                r"https://rsenne\.github\.io/ParallelMCMC\.jl/dev/([\w-]+)/" => s"\1.md",
+                r"\]\((?!https?://|#|docs/src/)([^)]+)\)" =>
+                    s"](https://github.com/rsenne/ParallelMCMC.jl/blob/main/\1)",
+                "docs/src/" => "",
+            )
+            is_html = startswith(lstrip(line), "<")
+            is_html && !in_html && push!(out, "```@raw html")
+            !is_html && in_html && push!(out, "```")
+            in_html = is_html
+        end
+        push!(out, line)
+    end
+    in_html && push!(out, "```")
+    text = join(out, "\n") * "\n"
+    # Rewrite only on change, so a live preview does not rebuild in a loop.
+    (isfile(index) && read(index, String) == text) || write(index, text)
+    return nothing
+end
+readme_to_index(
+    joinpath(dirname(@__DIR__), "README.md"), joinpath(@__DIR__, "src", "index.md")
+)
+
 const pages = [
     "Home" => "index.md",
     "Getting started" => "10-getting-started.md",
