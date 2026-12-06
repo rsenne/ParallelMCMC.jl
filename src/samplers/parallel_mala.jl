@@ -51,7 +51,7 @@ preconditioning meaning as in [`MALASampler`](@ref).
 `sample` normally runs whole DEER blocks. Passing `callback` or `initial_state`
 switches it to the generic step-wise AbstractMCMC loop.
 
-See [Getting started](@ref) for tuning advice and [GPU execution](@ref) for
+See [Getting started](@ref) for tuning advice and [GPU execution](@ref gpu) for
 backend-specific device constraints.
 """
 struct ParallelMALASampler{FP<:AbstractFloat,CM,AD} <: AbstractMCMC.AbstractSampler
@@ -516,7 +516,15 @@ function _sample_parallel_mala_chain(
     end
 
     internals = (logp=logp,)
-    return _construct_flexichain(TKey, vals, internals, param_names, model)
+    return _construct_flexichain(
+        TKey,
+        vals,
+        internals,
+        param_names,
+        model;
+        discard_initial=sched.discard_initial,
+        thinning=sched.thinning,
+    )
 end
 
 function _sample_parallel_mala_blocks(
@@ -753,6 +761,8 @@ for TKey in (Symbol, VarName)
         state::ParallelMALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
+        discard_initial::Integer=0,
+        thinning::Integer=1,
         kwargs...,
     )
         N = length(samples)
@@ -768,6 +778,8 @@ for TKey in (Symbol, VarName)
         end
 
         internals = (logp=logp,)
-        return _construct_flexichain($TKey, vals, internals, param_names, model)
+        return _construct_flexichain(
+            $TKey, vals, internals, param_names, model; discard_initial, thinning
+        )
     end
 end

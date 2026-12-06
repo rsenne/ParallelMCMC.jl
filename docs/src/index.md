@@ -18,7 +18,7 @@ Running several chains at once also works, but it is experimental (see [Run seve
 Parallel MALA does more total work than sequential MALA, so it finishes sooner only when the hardware can run that work in parallel.
 In practice that means using a GPU such as an L40S or H100.
 On the CPU, the DEER solve runs on a single thread, so expect speedups there only if a batched log density hands most of the work to multithreaded BLAS.
-The speedup depends on the target, the block length `T`, the AD backend, and the hardware.
+See [Is a GPU worth it?](@ref gpu-worth-it) for when the extra work pays off.
 
 ```@raw html
 <p align="center">
@@ -36,7 +36,8 @@ The speedup depends on the target, the block length `T`, the AD backend, and the
 | Try the parallel-across-sequence algorithm | [`ParallelMALASampler`](@ref) |
 | Tune a step size automatically | [`AdaptiveMALASampler`](@ref) |
 | Check a model against ordinary sequential MALA | [`MALASampler`](@ref) |
-| Run a large, batch-friendly target on a GPU | [GPU execution](15-gpu.md) |
+
+If you're particularly interested in running a large, batch-friendly target on a GPU, check out [GPU execution](@ref gpu).
 
 ## Install
 
@@ -47,14 +48,16 @@ pkg> add ParallelMCMC
 ```
 
 ParallelMCMC has no hard dependency on any AD or GPU package, so you only need to load the ones your model needs, if any at all.
-The example below writes its derivatives by hand and needs only ParallelMCMC.
+In the example below, we specify our derivatives by hand, so we only need to load ParallelMCMC.
 
-## A complete first run
+## [A complete first run](@id index-gaussian)
 
 The target is a two-dimensional standard normal, $\log p(x) = -\tfrac{1}{2}\|x\|^2$.
-MALA uses its gradient, $\nabla \log p(x) = -x$, to propose each move.
-DEER also needs the derivative of each MALA transition, which involves the Hessian $\nabla^2 \log p(x)$.
-It never builds the Hessian, though, and only multiplies it by probe vectors.
+To use `ParallelMALASampler`, we need two kinds of derivatives: the gradient, and the Hessian-vector product (HVP).
+
+The gradient $\nabla \log p(x) = -x$ is used by MALA to propose each move.
+Additionally, the DEER routine needs the derivative of each MALA transition, which involves the Hessian $\nabla^2 \log p(x)$.
+It never builds the full Hessian, though, and only multiplies it by probe vectors.
 So instead of a Hessian, the model takes a Hessian-vector product (HVP) `hvp(x, v)`, which returns $\nabla^2 \log p(x)\, v$ for whatever vector $v$ the sampler passes in.
 The Hessian of a standard normal is $-I$ at every $x$, so the HVP is just $-v$.
 

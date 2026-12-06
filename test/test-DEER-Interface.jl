@@ -398,14 +398,17 @@ end
     sampler = ParallelMALASampler(0.05; T=16, backend=_AD)
     N = 37
     x0 = [0.3, -0.2]
+    # Each case with the first iteration it keeps.
     cases = (
-        (thinning=2,),
-        (discard_initial=5,),
-        (num_warmup=3,),
-        (num_warmup=7, discard_initial=3),
-        (discard_initial=17, thinning=3),
+        ((thinning=2,), 1),
+        ((discard_initial=5,), 6),
+        ((num_warmup=3,), 5),
+        ((num_warmup=7, discard_initial=3), 4),
+        ((discard_initial=17, thinning=3), 18),
     )
-    for kw in cases
+    for (kw, first_iter) in cases
+        # `sample` fills in the default `discard_initial`; the step-wise loop does not.
+        kw_full = ParallelMCMC._warmup_kwargs(sampler, N; kw...)
         fast = sample(
             MersenneTwister(7),
             model,
@@ -424,12 +427,15 @@ end
             chain_type=SymChain,
             initial_params=x0,
             progress=false,
-            kw...,
+            kw_full...,
         )
         name = only(FlexiChains.parameters(fast))
         @test FlexiChains.niters(fast) == N
         @test fast[name, stack = true] == slow[name, stack = true]
         @test fast[:logp] == slow[:logp]
+        iters = parent(FlexiChains.iter_indices(fast))
+        @test iters == range(first_iter; step=get(kw, :thinning, 1), length=N)
+        @test iters == parent(FlexiChains.iter_indices(slow))
 
         raw = sample(
             MersenneTwister(7),
@@ -442,7 +448,13 @@ end
             kw...,
         )
         slow_raw = ParallelMCMC._default_parallel_mala_mcmcsample(
-            MersenneTwister(7), model, sampler, N; initial_params=x0, progress=false, kw...
+            MersenneTwister(7),
+            model,
+            sampler,
+            N;
+            initial_params=x0,
+            progress=false,
+            kw_full...,
         )
         @test raw isa ParallelMCMC.ParallelMALABlockSamples
         @test length(raw) == N

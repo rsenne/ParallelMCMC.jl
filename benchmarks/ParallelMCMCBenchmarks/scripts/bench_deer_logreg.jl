@@ -40,8 +40,12 @@ function _label(n::Int)
     return string(n)
 end
 
-function _bench_sample(model, sampler, n_samples; reps, x0=nothing)
-    kw = x0 === nothing ? (progress=false,) : (progress=false, initial_params=x0)
+function _bench_sample(model, sampler, n_samples; reps, x0=nothing, kwargs...)
+    kw = if x0 === nothing
+        (; progress=false, kwargs...)
+    else
+        (; progress=false, initial_params=x0, kwargs...)
+    end
     return @benchmark(
         sample(MersenneTwister(42), $model, $sampler, $n_samples; $kw...),
         samples=reps,
@@ -72,7 +76,7 @@ n_warmup = 500
 sample_configs = [(1_000, 8), (10_000, 4), (100_000, 3)]
 T_vals = _parse_t_vals()
 
-mala_cpu = AdaptiveMALASampler(epsilon; n_warmup=n_warmup)
+mala_cpu = AdaptiveMALASampler(epsilon)
 
 const _cuda_ok = get(ENV, "PMCMC_SKIP_GPU", "0") == "1" ? false : try
     using CUDA
@@ -96,11 +100,14 @@ println()
 cpu_results = Dict{String,BenchmarkTools.Trial}()
 gpu_results = Dict{Tuple{String,Int},BenchmarkTools.Trial}()
 
-println("CPU baseline: AdaptiveMALA (n_warmup=$n_warmup)")
+println("CPU baseline: AdaptiveMALA (num_warmup=$n_warmup)")
 for (n_samples, reps) in sample_configs
     label = _label(n_samples)
     println("  [CPU] $label samples")
-    trial = _bench_sample(model_cpu, mala_cpu, n_samples; reps=reps)
+    # `discard_initial=0` keeps the warmup, so `n_samples` counts every step.
+    trial = _bench_sample(
+        model_cpu, mala_cpu, n_samples; reps=reps, num_warmup=n_warmup, discard_initial=0
+    )
     show(stdout, MIME("text/plain"), trial)
     println("\n")
     cpu_results[label] = trial

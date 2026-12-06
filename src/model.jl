@@ -42,7 +42,7 @@ and `hvp_batch` may each be a function or an AD backend. If `grad_logdensity` is
 
 `param_names` controls the parameter keys in the returned `FlexiChain`. With
 the default `nothing`, the chain contains one vector-valued parameter named
-`:x`. See [Defining models](@ref) for naming, batching, and the rules for
+`:x`. See [Defining models](@ref defining-models) for naming, batching, and the rules for
 combining derivative backends.
 """
 struct DensityModel{F,G,H,FB,GB,HB,VB,PN} <: AbstractMCMC.AbstractModel
