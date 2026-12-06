@@ -379,16 +379,18 @@ end
         c_ad = sample(
             MersenneTwister(22),
             model_ad,
-            AdaptiveMALASampler(0.2; n_warmup=50),
+            AdaptiveMALASampler(0.2),
             100;
+            num_warmup=50,
             chain_type=CT_SLOTS,
             progress=false,
         )
         c_an = sample(
             MersenneTwister(22),
             model_an,
-            AdaptiveMALASampler(0.2; n_warmup=50),
+            AdaptiveMALASampler(0.2),
             100;
+            num_warmup=50,
             chain_type=CT_SLOTS,
             progress=false,
         )
@@ -477,7 +479,7 @@ end
     end
 
     @testset "AdaptiveMALASampler" begin
-        spl = AdaptiveMALASampler(0.2; n_warmup=10)
+        spl = AdaptiveMALASampler(0.2)
         _, s_a = ParallelMCMC.AbstractMCMC.step(MersenneTwister(74), model_a, spl)
         _, s_b = ParallelMCMC.AbstractMCMC.step(MersenneTwister(75), model_b, spl, s_a)
         @test s_b.model.source === model_b

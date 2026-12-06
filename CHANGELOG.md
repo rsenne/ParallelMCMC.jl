@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   products and convolutions. On the GPU, XLA's default ran Float32 products in
   TF32, which left batched gradients and HVPs about 3e-4 off in relative terms
   and kept `ParallelMALASampler` from converging (#83).
+- Chains from `MALASampler`, `AdaptiveMALASampler` and `ParallelMALASampler`
+  number their iterations from `discard_initial + 1` in steps of `thinning`,
+  as AbstractMCMC counts them. They used to run `1:N` whatever was discarded.
 
 ### Changed
 
@@ -89,6 +92,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParallelMALASampler` now returns the initial point as its first sample, as
   `MALASampler` and `AdaptiveMALASampler` do. Before, it started at the first
   transition, so its chain was the sequential chain shifted by one step (#85).
+- `sample` takes the warmup length of an `AdaptiveMALASampler` as
+  `num_warmup` (default 1000) instead of the sampler's `n_warmup`.
+  `sample(model, AdaptiveMALASampler(ε), N)` now discards the initial point
+  and the warmup and returns `N` draws, all taken with the tuned step size.
+  Before, `N` counted the initial point and the warmup, so
+  `discard_warmup=true` left `N - n_warmup - 1` draws. Pass `discard_initial=0`
+  to keep the warmup in the chain. The chain state stores the warmup length,
+  so a chain resumed with `initial_state` continues its own warmup and
+  discards nothing by default. `AbstractMCMC.step` and `AbstractMCMC.steps`
+  take `num_warmup` too, with a default of 0.
 - FlexiChains compat is now `0.7`. FlexiChains 0.7 takes its `VarName` from
   VarNames.jl, so `VNChain` is a `FlexiChain{VarNames.VarName}`. The
   `@varname` macro is no longer exported there; use `@vn`.
@@ -155,6 +168,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pmcmc_dot` and `pmcmc_dotsum`, with their Enzyme rules. Use `dot` and
   `sum(A .* B)`. With runtime activity, Enzyme differentiates `sum(A .* B)` on
   `CuArray`s in both modes, and reverse mode also handles `dot`.
+- `AdaptiveMALASampler`'s `n_warmup` keyword and the `discard_warmup` keyword
+  of `sample`. Use `num_warmup`, and `discard_initial=0` to keep the warmup.
+  Passing either keyword to `sample` with an `AdaptiveMALASampler` throws an
+  `ArgumentError`, since `sample` would otherwise ignore it.
 
 ## [0.2.0] - 2026-06-29
 

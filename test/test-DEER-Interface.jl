@@ -430,6 +430,10 @@ end
         @test FlexiChains.niters(fast) == N
         @test fast[name, stack = true] == slow[name, stack = true]
         @test fast[:logp] == slow[:logp]
+        iters = parent(FlexiChains.iter_indices(fast))
+        first_iter = get(kw, :discard_initial, get(kw, :num_warmup, 0)) + 1
+        @test iters == range(first_iter; step=get(kw, :thinning, 1), length=N)
+        @test iters == parent(FlexiChains.iter_indices(slow))
 
         raw = sample(
             MersenneTwister(7),

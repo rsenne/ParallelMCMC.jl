@@ -151,6 +151,8 @@ for TKey in (Symbol, VarName)
         state::MALAState,
         ::Type{FlexiChains.FlexiChain{$TKey}};
         param_names=nothing,
+        discard_initial::Integer=0,
+        thinning::Integer=1,
         kwargs...,
     )
         N = length(samples)
@@ -171,6 +173,8 @@ for TKey in (Symbol, VarName)
         end
 
         internals = (logp=logp, accepted=accepted)
-        return _construct_flexichain($TKey, vals, internals, param_names, model)
+        return _construct_flexichain(
+            $TKey, vals, internals, param_names, model; discard_initial, thinning
+        )
     end
 end

@@ -64,16 +64,16 @@ If the step size is too large, most proposals are rejected; if it is too small, 
 tuning = sample(
     MersenneTwister(42),
     model,
-    AdaptiveMALASampler(0.1; n_warmup=500),
-    750;
+    AdaptiveMALASampler(0.1),
+    250;
+    num_warmup=500,
     initial_params=zeros(2),
-    discard_warmup=true,
 )
 
 epsilon = last(vec(tuning[:step_size]))
 ```
 
-The 750 transitions include the 500 warmup transitions, and `discard_warmup=true` removes those from the returned chain.
+`sample` runs the 500 warmup transitions first and leaves them out of the returned chain, so `tuning` holds 250 draws.
 After warmup the step size is fixed, so we take the last value of `:step_size`, which the chain stores next to the parameters.
 
 !!! tip "Check the tuned step size"

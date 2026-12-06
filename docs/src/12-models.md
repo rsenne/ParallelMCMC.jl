@@ -213,7 +213,7 @@ function LogDensityProblems.logdensity_and_gradient(ld::NormalPosterior, x)
 end
 
 model = DensityModel(NormalPosterior(1.5); param_names=[:mu])
-chain = sample(model, AdaptiveMALASampler(0.3; n_warmup=500), 2_000; discard_warmup=true)
+chain = sample(model, AdaptiveMALASampler(0.3), 2_000; num_warmup=500)
 ```
 
 The constructor reads the dimension, log-density, and gradient from the interface.

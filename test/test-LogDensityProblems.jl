@@ -49,10 +49,10 @@ end
     chain = sample(
         MersenneTwister(1),
         model,
-        AdaptiveMALASampler(0.3; n_warmup=500),
-        4_000;
+        AdaptiveMALASampler(0.3),
+        3_500;
+        num_warmup=500,
         chain_type=VNChain,
-        discard_warmup=true,
         progress=false,
     )
     @test only(FlexiChains.parameters(chain)) == @vn(μ)
