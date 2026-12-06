@@ -315,4 +315,32 @@ gradlogp_iface(x) = -x
         vars = vec(var(post; dims=1))
         @test maximum(abs.(vars .- 1.0)) < 0.15
     end
+
+    @testset "num_warmup drops the same steps for every sampler" begin
+        model = DensityModel(logp_iface, gradlogp_iface, 2; hvp=(x, v) -> -v)
+        iters(chain) = collect(parent(FlexiChains.iter_indices(chain)))
+        samplers = (
+            MALASampler(0.2), AdaptiveMALASampler(0.2), ParallelMALASampler(0.2; T=8)
+        )
+        for sampler in samplers
+            kw = (; initial_params=zeros(2), progress=false)
+            chain = sample(MersenneTwister(16), model, sampler, 10; num_warmup=20, kw...)
+            @test iters(chain) == 22:31
+
+            # The kept draws are the last 10 of the run that keeps everything.
+            full = sample(
+                MersenneTwister(16),
+                model,
+                sampler,
+                31;
+                num_warmup=20,
+                discard_initial=0,
+                kw...,
+            )
+            @test vec(chain[:logp]) == vec(full[:logp])[22:31]
+
+            chain = sample(MersenneTwister(16), model, sampler, 10; num_warmup=0, kw...)
+            @test iters(chain) == 1:10
+        end
+    end
 end

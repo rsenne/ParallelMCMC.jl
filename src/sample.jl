@@ -19,12 +19,24 @@ function AbstractMCMC.sample(
     )
 end
 
-#= `AdaptiveMALASampler` defaults to 1000 warmup transitions after the initial
-point, so discarding everything before the tuned step size takes
-`num_warmup + 1` samples. AbstractMCMC's own default,
+#= With `num_warmup > 0`, `sample` drops the initial point and all `num_warmup`
+warmup transitions, whatever the sampler. AbstractMCMC's own default,
 `discard_initial = num_warmup`, would keep the last warmup transition as the
-first draw. =#
-_warmup_kwargs(::Union{MALASampler,ParallelMALASampler}, _; kwargs...) = kwargs
+first draw, and for `AdaptiveMALASampler` that transition still used an
+adapting step size. =#
+_default_discard_initial(num_warmup::Int) = num_warmup > 0 ? num_warmup + 1 : 0
+
+function _warmup_kwargs(
+    ::Union{MALASampler,ParallelMALASampler},
+    _;
+    num_warmup::Int=0,
+    discard_initial::Union{Nothing,Int}=nothing,
+    kwargs...,
+)
+    discard_initial = something(discard_initial, _default_discard_initial(num_warmup))
+    return (; num_warmup, discard_initial, kwargs...)
+end
+
 function _warmup_kwargs(
     ::AdaptiveMALASampler,
     N;
@@ -66,7 +78,7 @@ function _warmup_kwargs(
             )
         end
     end
-    discard_initial = something(discard_initial, num_warmup > 0 ? num_warmup + 1 : 0)
+    discard_initial = something(discard_initial, _default_discard_initial(num_warmup))
     return (; num_warmup, discard_initial, kwargs...)
 end
 
