@@ -3,9 +3,6 @@
 This page explains the implementation behind [`ParallelMALASampler`](@ref).
 The main idea comes from Zoltowski et al. (2025) [^1]: recognize that a sequential Markov recursion is a nonlinear recursion, then solve that recursion with parallel operations.
 
-You do not need this material to use the sampler.
-It is useful when choosing `T`, diagnosing convergence, or working with the low-level DEER API.
-
 ## Overview
 
 For each block of `T` transitions, the sampler:
@@ -16,8 +13,6 @@ For each block of `T` transitions, the sampler:
 4. Solves the resulting affine recursion with a parallel scan.
 5. Tests convergence, repeating from step 2 if needed.
 6. Returns the solved states as samples and continues from the last one.
-
-The sections below explain each step.
 
 ## From a chain to a nonlinear system
 
@@ -37,7 +32,7 @@ r_t(S) = s_t - f_t(s_{t-1}).
 ```
 
 The taped sequential trajectory is the root of $r(S)=0$.
-DEER searches for the same root while exposing work across all $T$ transitions.
+DEER finds that root with Newton's method, which updates all $T$ states at once.
 
 ## One DEER iteration
 
@@ -114,8 +109,8 @@ One probe needs one Jacobian-vector product instead of one per dimension.
 The `probes` keyword sets $K$.
 More probes reduce the estimator's noise but add derivative work to every DEER iteration.
 
-The diagonal approximates the Newton direction; it does not change the target transition.
-If the nonlinear solve converges, its fixed point still satisfies the original taped recursion up to the requested tolerance.
+The diagonal only changes the Newton direction.
+If the solve converges, its fixed point still satisfies the original taped recursion up to the requested tolerance.
 
 ## The parallel affine scan
 
@@ -128,7 +123,7 @@ Composing two maps gives
 ```
 
 Composition is associative, so a parallel-prefix scan can combine the maps for all prefixes in $O(\log T)$ dependent levels.
-Each level still does work across the whole trajectory: $O(\log T)$ is the length of the critical path, not the total work.
+Each level still updates every column of the trajectory.
 
 `DEER.DEERScan.solve_affine_scan_diag!` implements the scan with array operations on $D \times T$ matrices, so the same code runs on CPU and GPU arrays.
 
@@ -147,7 +142,6 @@ The tape holds the Gaussian noise $\xi_t$ and the uniform draw used by that deci
 
 The hard accept/reject indicator is not differentiable, but DEER needs a local derivative of each transition.
 The implementation therefore differentiates a smooth sigmoid surrogate of the decision, while the forward evaluation keeps the exact accept/reject.
-The samples still come from Metropolis-Hastings; the surrogate only supplies a Jacobian for the nonlinear solver.
 
 The relevant implementation is [`MALA.mala_step_surrogate_sigmoid`](@ref MALA.mala_step_surrogate_sigmoid).
 

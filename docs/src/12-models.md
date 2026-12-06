@@ -94,11 +94,9 @@ The HVP backend is the model's `hvp` if it is a backend, and otherwise the sampl
 
 ### AD or a hand-written HVP?
 
-AD is the simpler choice when the Hessian has no convenient closed form, as in hierarchical models with many transformations, mixtures, or neural networks.
-It also lets you switch backends without changing the model.
-
-A hand-written HVP is worth writing when it has a closed form in quantities the gradient already computes, as in generalized linear models.
-On the GPU it also avoids the Enzyme restrictions in [GPU execution](@ref gpu), because the sampler then calls no AD backend.
+If the Hessian has no convenient closed form, you should use AD. This applies to most hierarchical models, mixtures, neural networks etc.
+A hand-written HVP is mostly worth it in models like GLMs, where it reuses quantities the gradient already computes. You should probably use AD as an added assurance that your gradient is right though regardless!
+On the GPU it also avoids the Enzyme restrictions in [GPU execution](@ref gpu).
 
 ## Batched functions
 
