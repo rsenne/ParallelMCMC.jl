@@ -18,7 +18,7 @@ Running several chains at once also works, but it is experimental (see [Run seve
 Parallel MALA does more total work than sequential MALA, so it finishes sooner only when the hardware can run that work in parallel.
 In practice that means using a GPU such as an L40S or H100.
 On the CPU, the DEER solve runs on a single thread, so expect speedups there only if a batched log density hands most of the work to multithreaded BLAS.
-The speedup depends on the target, the block length `T`, the AD backend, and the hardware.
+See [Is a GPU worth it?](@ref gpu-worth-it) for when the extra work pays off.
 
 ```@raw html
 <p align="center">

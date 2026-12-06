@@ -129,7 +129,7 @@ The other keywords control the solve:
 - `jacobian_damping` and `jacobian_clip` scale and clip the Jacobian diagonal before each scan. The defaults suit most targets; for multimodal targets, try `jacobian_damping=0.5`. See [Damping and clipping the Jacobian](@ref damping-clipping-jacobian).
 - `maxiter`, `tol_abs`, and `tol_rel` decide when the solve stops. See [`ParallelMALASampler`](@ref) for the exact rule.
 
-If a block reaches `maxiter` before it meets the tolerances, the sampler still returns its states as samples and logs one warning for the run.
+If a block reaches `maxiter` before it meets the tolerances, the sampler still returns its states as samples and will log a warning for the run.
 [Troubleshooting](@ref troubleshooting) explains what to try in such a case.
 
 ## Use the returned chain
@@ -146,11 +146,9 @@ To check convergence, run several chains and compare them with $\hat{R}$.
 
 !!! warning "Multiple chains are experimental"
     Parallel MALA and multiple chains both get their speed from the same hardware.
-    DEER does more total work than sequential MALA and only wins when that work runs in parallel on hardware that would otherwise sit idle.
-    With many chains the hardware is already busy, so the extra work is no longer free, and plain sequential chains can end up faster.
+    With many chains the hardware is already busy, so the extra work DEER does is no longer free, and plain sequential chains can end up faster.
     [Zoltowski et al. (2025)](https://arxiv.org/abs/2508.18413) observed this on a GPU: with 32 chains, sequential MALA was slightly faster than parallel MALA.
-    How best to split resources between more chains and longer chains is still an open question.
-    Run a few chains to compute diagnostics such as $\hat{R}$, not to sample faster.
+    Unfortunately, how best to split resources between more chains and longer chains is still an open question.
 
 Start Julia with several threads, for example `julia -t 4`, so that `MCMCThreads()` can run the chains at the same time:
 

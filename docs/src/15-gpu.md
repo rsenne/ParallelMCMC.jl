@@ -15,7 +15,7 @@ If you can write it by hand, CUDA.jl is the simpler route, and an AD backend can
 If you want the gradient from AD as well, use Reactant.
 On `CuArray`s, only Zygote managed both the gradient and the HVP in our tests, and its first call was slow (see [HVPs from an AD backend](@ref gpu-ad)).
 
-## Is a GPU worth it?
+## [Is a GPU worth it?](@id gpu-worth-it)
 
 While Parallel MALA needs fewer sequential steps, it does more total work than sequential MALA and keeps all `T` states in memory at once.
 To really reap the benefits, the GPU needs enough cores to run that work in parallel and enough memory to hold the whole block.

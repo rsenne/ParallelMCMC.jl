@@ -169,12 +169,6 @@ The last block is trimmed so that the chain has the requested length.
 
 `DEER.solve(...; return_info=true)` also returns `info.converged` and `info.iters`, which you can use to check a solve directly.
 
-## What controls performance?
-
-The scan needs only $O(\log T)$ dependent steps, but every DEER iteration also evaluates the model and its derivatives at all $T$ states.
-The total cost therefore depends on how efficiently the model handles a `T`-column batch, how many iterations the solve needs, the Jacobian mode and number of probes, and the sizes $T$ and $D$.
-Parallel hardware hides this cost only when there is enough of it to keep the device busy.
-
 [^1]: Zoltowski, D. M., Wu, S., Gonzalez, X., Kozachkov, L., & Linderman,
     S. W. (2025). *Parallelizing MCMC Across the Sequence Length*. NeurIPS
     2025. [arXiv:2508.18413](https://arxiv.org/abs/2508.18413)
