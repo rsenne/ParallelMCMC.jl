@@ -69,11 +69,11 @@ end
     mala_chain = sample(
         MersenneTwister(2025),
         model,
-        AdaptiveMALASampler(0.1; n_warmup=1000),
-        5000;
+        AdaptiveMALASampler(0.1),
+        4000;
+        num_warmup=1000,
         chain_type=SymChain,
         progress=false,
-        discard_warmup=true,
     )
     β_mala = vec(mean(mala_chain[:x, stack = true]; dims=1))
 

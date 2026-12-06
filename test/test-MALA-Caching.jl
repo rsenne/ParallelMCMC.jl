@@ -17,7 +17,7 @@ function counting_model(D)
     return DensityModel(lp, gr, D), n_logp, n_grad
 end
 
-function run_chain(model, sampler, N, x0)
+function run_chain(model, sampler, N, x0; kwargs...)
     return sample(
         MersenneTwister(1),
         model,
@@ -26,6 +26,7 @@ function run_chain(model, sampler, N, x0)
         chain_type=Any,
         progress=false,
         initial_params=x0,
+        kwargs...,
     )
 end
 
@@ -51,12 +52,16 @@ end
     end
 end
 
-@testset "$(nameof(typeof(sampler))) evaluates logp and grad once per step" for sampler in (
-    MALASampler(0.2), AdaptiveMALASampler(0.2; n_warmup=50)
+@testset "$(nameof(typeof(sampler))) evaluates logp and grad once per step" for (
+    sampler, kw
+) in (
+    (MALASampler(0.2), (;)),
+    # Keep the warmup so that `N` counts every step.
+    (AdaptiveMALASampler(0.2), (num_warmup=50, discard_initial=0)),
 )
     N = 200
     model, n_logp, n_grad = counting_model(3)
-    run_chain(model, sampler, N, [0.3, -1.2, 2.0])
+    run_chain(model, sampler, N, [0.3, -1.2, 2.0]; kw...)
     # One evaluation for the initial point and one per proposal. Before caching it was
     # about 3N for `logp` and 2N for `grad`.
     @test n_logp[] <= N + 1
@@ -67,7 +72,7 @@ end
     x0 = [0.3, -1.2, 2.0]
     model_a = DensityModel(logp_c, grad_c, 3)
     model_b = DensityModel(x -> logp_c(x) + 5, grad_c, 3)
-    for sampler in (MALASampler(0.2), AdaptiveMALASampler(0.2; n_warmup=10))
+    for sampler in (MALASampler(0.2), AdaptiveMALASampler(0.2))
         _, state = AbstractMCMC_c.step(
             MersenneTwister(2), model_a, sampler; initial_params=x0
         )
