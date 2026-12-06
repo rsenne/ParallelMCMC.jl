@@ -31,6 +31,12 @@ ParallelMALASampler
 
 All three implement the AbstractMCMC interface.
 The usual entry point is `sample(model, sampler, n; kwargs...)`, optionally with an RNG or an AbstractMCMC ensemble such as `MCMCThreads()`.
+`sample` accepts AbstractMCMC's `num_warmup`, `discard_initial`, and `thinning` keywords, and `n` is always the number of samples in the returned chain.
+With `num_warmup > 0`, `sample` drops the initial point and the `num_warmup` warmup transitions, so the chain starts after warmup.
+Pass `discard_initial` to drop a different number of samples, for example `discard_initial=0` to keep everything.
+
+[`AdaptiveMALASampler`](@ref) tunes its step size during warmup, and `num_warmup` defaults to 1,000.
+[`MALASampler`](@ref) and [`ParallelMALASampler`](@ref) have nothing to tune, so `num_warmup` defaults to 0 and warmup is just burn-in.
 
 ## Transition and state types
 

@@ -65,7 +65,7 @@ tuning = sample(
     MersenneTwister(42),
     model,
     AdaptiveMALASampler(0.1),
-    250;
+    1;
     num_warmup=500,
     initial_params=zeros(2),
 )
@@ -73,8 +73,22 @@ tuning = sample(
 epsilon = last(vec(tuning[:step_size]))
 ```
 
-`sample` runs the 500 warmup transitions first and leaves them out of the returned chain, so `tuning` holds 250 draws.
-After warmup the step size is fixed, so we take the last value of `:step_size`, which the chain stores next to the parameters.
+The `num_warmup=500` keyword makes the sampler adapt its step size over 500 warmup transitions before it collects any draws (by default this is set to 1,000, so if you want fewer, set it!).
+`sample` leaves the initial point and the warmup out of the chain, so `tuning` holds the single draw that we specified.
+You might be curious why we ask for only a single sample.
+The reasoning is that once we have run the adaptation part of the algorithm, the step size is fixed.
+So, whether we draw 1, 2, or 1,000,000 samples, the tuned step size will always be the same.
+At some point this workflow can (and likely should) be turned into a simple utility function that only requires you to specify the number of warmup samples, but until then, this workflow is reliable.
+
+If you want to look at the warmup itself, pass `discard_initial=0`.
+The chain then keeps the initial point and the warmup, and the number of samples counts them as well, so the same run needs 502 samples:
+
+```julia
+full = sample(MersenneTwister(42), model, AdaptiveMALASampler(0.1), 502;
+              num_warmup=500, discard_initial=0, initial_params=zeros(2))
+```
+
+The first 501 samples have `:is_warmup` set, and `full[:step_size]` shows how the step size evolved over the run.
 
 !!! tip "Check the tuned step size"
     A tuned step size that collapses toward zero usually means that the gradient is wrong or that the parameters have very different scales.
@@ -122,6 +136,9 @@ If a block reaches `maxiter` before it meets the tolerances, the sampler still r
 
 `sample` returns a [FlexiChains](https://juliabayes.org/FlexiChains.jl/) chain.
 Index it with the parameter names from the model, as in `chain[:x1]`, and use `chain[:logp]` to get the log-density of each sample.
+
+The chain numbers its iterations by the step at which each sample was taken, counting the initial point as step 1.
+`tuning` above starts at iteration 502, because the initial point and 500 warmup transitions came first.
 
 ## Run several chains
 
