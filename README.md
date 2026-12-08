@@ -27,12 +27,6 @@ ParallelMCMC.jl parallelizes Markov chain Monte Carlo *within* a single chain.
 Its main sampler draws the random numbers for a block of MALA transitions in advance, then solves for every state in the block at once with DEER, a Newton method whose linear solves are parallel scans.
 Running several chains at once also works, but it is experimental (see [Run several chains](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/#Run-several-chains)).
 
-Parallel MALA does more total work than sequential MALA, so it pays off only when evaluating the target and its derivatives is expensive enough to keep parallel hardware busy.
-In practice that means a GPU.
-For small targets on a CPU, ordinary sequential MALA is usually faster.
-The DEER solve runs on a single thread there, so expect a speedup on the CPU only if a batched log density hands most of the work to multithreaded BLAS.
-See [Is a GPU worth it?](https://rsenne.github.io/ParallelMCMC.jl/dev/15-gpu/#gpu-worth-it) for more detail.
-
 The method is described in:
 
 > Zoltowski, D. M., Wu, S., Gonzalez, X., Kozachkov, L., & Linderman, S. W. (2025).

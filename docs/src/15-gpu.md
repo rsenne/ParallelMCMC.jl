@@ -102,13 +102,6 @@ We declare `X` and `y` as `const` so that the functions that capture them stay t
 We also write batched versions of every function, which matters most on the GPU: with them, each DEER iteration makes a few large calls on $D \times T$ matrices instead of $T$ small ones.
 All three batched functions start by computing $X B$, so if you want to compute it only once, see [Value, gradient, and HVP in one call](@ref value-gradient-hvp).
 
-The step size `0.005` is about what [`AdaptiveMALASampler`](@ref) finds for this model (see [Tune the step size](10-getting-started.md#Tune-the-step-size)).
-On the GPU, a long block is what makes parallel MALA fast.
-On an RTX 5090, these 16,384 samples took about 4 s with `T=1024`, against about 9 s for sequential MALA on the same GPU and 20 s for parallel MALA with `T=16`.
-A block this long can need more than the default `maxiter=200` iterations, so we raise it.
-Longer blocks were faster still, at about 1 s with `T=4096`, but in `Float32` the first block, which starts far from the posterior, sometimes did not converge.
-Starting from a state near the posterior, such as the last sample of a shorter run, avoids that.
-
 To check the fit, compare the posterior mean with the coefficients that generated the data:
 
 ```julia

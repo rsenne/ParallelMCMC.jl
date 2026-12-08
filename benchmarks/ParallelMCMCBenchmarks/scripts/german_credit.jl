@@ -1,41 +1,12 @@
 """
 Bayesian logistic regression on the German Credit data, after Section 5.2 of
-Zoltowski et al. (2025).
-
-We follow the setup of their Appendix B.1. The covariates are whitened, an intercept
-is added, and the prior is N(0, I), so the posterior has 25 dimensions. The chain starts
-from a prior draw moved by three MALA steps, and ε = 0.0015 gives about 85% acceptance.
-The parallel sampler solves the whole chain as one block (`T = L`) to an absolute
-tolerance of 5e-4 in at most `50 + 5L/10⁴` iterations.
-
-Whitening matters. Quasi-DEER uses only the diagonal of each step's Jacobian, and with
-standardized but correlated covariates that diagonal misses most of the coupling: DEER
-then needs about `T/2` iterations instead of a few dozen.
-
-We time one chain of `L` samples with
-
-- sequential `MALASampler` on the CPU,
-- sequential `MALASampler` on the GPU, which is the baseline used in the paper,
-- `ParallelMALASampler` on the GPU, with the log-density, gradient and HVP from one
-  `value_grad_hvp_batch` call,
-- `ParallelMALASampler` on the GPU, with separate `logdensity_batch`,
-  `grad_logdensity_batch` and `hvp_batch` calls.
-
-Every method reports the best of `PMCMC_REPS` timed runs after a warm-up run, the
-acceptance rate, and the largest gap between its posterior means and those of a long
-sequential CPU chain, in posterior standard deviations. Both samplers draw the same
-random numbers from the same seed, so DEER also reports its largest distance from the
-sequential GPU chain, which should be within the solver tolerance.
+Zoltowski et al. (2025). We follow the setup of their Appendix B.1.
 
 Run from the repository root:
 
     julia --project=benchmarks/ParallelMCMCBenchmarks \\
         benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl
 
-The data are downloaded from the UCI repository on the first run and cached in
-`tempdir()`. Set `PMCMC_L_VALS` to a comma-separated list to change the sweep, and
-`PMCMC_OUT` to a file path to save the timings as CSV for
-`docs/figures/german_credit.jl`.
 """
 
 using Downloads
@@ -93,10 +64,6 @@ function logistic_model(X, y)
         return -(X' * (p .* (1 .- p) .* (X * v))) .- v
     end
 
-    #= The batched functions work in place on buffers sized for the number of columns
-    they last saw. On a GPU, allocating the `N × T` arrays costs far more than the
-    arithmetic. The sampler copies every result before the next call, so returning a
-    buffer is safe. =#
     N = size(X, 1)
     buffers = Ref{Any}(nothing)
     function buffers_for(M)
@@ -146,7 +113,6 @@ function logistic_model(X, y)
         return b.DM
     end
 
-    # One `X * B` for all three, where the separate calls compute it three times.
     function value_grad_hvp_batch(B, V)
         b = buffers_for(size(B, 2))
         mul!(b.Z, X, B)
@@ -220,8 +186,6 @@ function draws(chain)
     return reduce(hcat, (Array(chain[i].x) for i in 1:length(chain)))
 end
 
-#= DEER solves to a tolerance, so a rejected step repeats the previous state only up to
-about `tol_abs`. Accepted moves are of order √(2ε) ≈ 0.05. =#
 function acceptance(S; atol=1e-4)
     return mean(
         maximum(abs, view(S, :, t) .- view(S, :, t - 1)) > atol for t in 2:size(S, 2)

@@ -2,16 +2,6 @@
 German Credit with every GPU method compiled by Reactant, for a comparison closer to the
 JAX setup of Zoltowski et al. (2025).
 
-`german_credit.jl` times sequential MALA on the GPU as `MALASampler` runs it: each step
-waits for the device to make its accept decision on the host. JAX compiles the whole
-sequential loop into one device program instead. Here we do the same with Reactant and
-time it against `ParallelMALASampler` with `AutoReactant()` derivatives, which compiles
-each DEER iteration (#90). Sequential MALA on the CPU is timed too, on the same machine.
-
-The model, step size, starting point, tolerance and iteration limit are those of
-`german_credit.jl`. The sequential loop takes its noise from the same random number
-stream as `MALASampler`, so the two chains should agree up to Float32 rounding.
-
 Reactant only has a GPU client on Linux, so this runs under Linux or WSL, in an
 environment with ParallelMCMC and Reactant:
 
@@ -64,13 +54,9 @@ sigmoid(z) = inv(one(z) + exp(-z))
 logp(X, y, β) = (Xβ=X * β; sum(y .* Xβ .- softplus.(Xβ)) - 0.5f0 * sum(abs2, β))
 grad(X, y, β) = X' * (y .- sigmoid.(X * β)) .- β
 
-#= The whole chain as one program. Column 1 is the starting point, as in `MALASampler`.
-`logU` stays Float64 because `MALASampler` compares `log(rand(rng))` in Float64. =#
 function mala_chain(X, y, x0, Ξ, logU, ε)
     S = similar(Ξ)
     S[:, 1] = x0
-    # Without the copy, the traced loop writes its final state back into `x0`, so the
-    # next call starts where this one ended.
     x = copy(x0)
     lp = logp(X, y, x)
     g = grad(X, y, x)
@@ -81,7 +67,6 @@ function mala_chain(X, y, x0, Ξ, logU, ε)
         logq_fwd = -sum(abs2, x_new .- x .- ε .* g) / (4ε)
         logq_rev = -sum(abs2, x .- x_new .- ε .* g_new) / (4ε)
         logα = lp_new - lp + logq_rev - logq_fwd
-        # With a traced `t` this is a device-side slice, not a host read.
         accept = logα > @allowscalar(logU[t])
         x = ifelse.(accept, x_new, x)
         lp = ifelse(accept, lp_new, lp)
@@ -91,7 +76,6 @@ function mala_chain(X, y, x0, Ξ, logU, ε)
     return S
 end
 
-# The noise `MALASampler` draws from `MersenneTwister(seed)` for an `L`-sample chain.
 function mala_noise(D, L; seed=42)
     rng = MersenneTwister(seed)
     Ξ = zeros(Float32, D, L)
@@ -178,9 +162,6 @@ for L in L_VALS
         @compile mala_chain(X_r, y_r, x0_r, Ξ_r, logU_r, epsilon)
     end
 
-    #= `sample` compiles the DEER iteration once per call, which would put a compile in
-    every timed run. Compile once here and time only the block solve, as for the
-    compiled sequential loop. =#
     s = deer(L)
     prepped = ParallelMCMC._prepare_model(xla_model, x0, L, s.backend)
     t_compile = @elapsed ws = ParallelMCMC._mala_deer_workspace(prepped, s, x0, nothing)
