@@ -63,7 +63,7 @@ pre-commit run -a
 We use `lychee` for link checking in CI. You can run it locally to avoid waiting for CI. First, [install lychee](https://github.com/lycheeverse/lychee?tab=readme-ov-file#installation), then run against the repository root using the project config:
 
 ```bash
-lychee --no-progress --config lychee.toml .
+lychee --no-progress --config .lychee.toml .
 ```
 
 ## Testing
@@ -78,31 +78,21 @@ pkg> test
 
 ### Reactant tests
 
-`test/test-Reactant-HVP.jl` is skipped unless `PARALLELMCMC_TEST_REACTANT=true`,
-because `Reactant_jll` is a large download and `Reactant` is only an `[extra]`
-in `test/Project.toml`, which `Pkg.test` does not install. Add it first, then
-opt in:
+`test/test-Reactant-HVP.jl` only runs when `PARALLELMCMC_TEST_REACTANT=true`.
+`Reactant_jll` is a large download, and Reactant is only an `[extra]` in `test/Project.toml`, so `Pkg.test` does not install it.
+Add it first, then opt in:
 
 ```bash
 julia --project=test -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.add("Reactant")'
 PARALLELMCMC_TEST_REACTANT=true julia --project=test test/runtests.jl
 ```
 
-Some of that file covers paths that only exist on a GPU:
+Some of these tests only run on a GPU.
+The `CuArray` tests need a working CUDA device, even when XLA runs on the CPU.
+The device-to-device download test (`ReactantExt._download` copying an XLA buffer straight into the result array) also needs Reactant's XLA client to be a CUDA one.
+It switches to one with `Reactant.set_default_backend("gpu")`, and skips with an `@info` if there is none, as on the GitHub-hosted runners.
 
-- The `CuArray` boundary tests need a functional CUDA device, no matter which
-  device XLA executes on.
-- The device-to-device download (`ReactantExt._download` copying an XLA buffer
-  straight into the result array) additionally needs Reactant's own XLA client
-  to be a CUDA one. The testset selects it with
-  `Reactant.set_default_backend("gpu")` and restores the previous client
-  afterwards; it skips with an `@info` when no GPU client is available, which
-  is what happens on the GitHub-hosted runners.
-
-Run that file on a CUDA machine before changing anything in the staging or
-download paths of `ext/ReactantExt.jl`, `ext/CUDAExt.jl`, or the
-`needs_host_staging` / `_host_staging_buffer` / `_copy_from_device_pointer!`
-hooks in `src/ParallelMCMC.jl`: CI cannot cover them.
+CI cannot cover these paths, so run the file on a CUDA machine before changing the staging or download code in `ext/ReactantExt.jl`, `ext/CUDAExt.jl`, or the `needs_host_staging`, `_host_staging_buffer` and `_copy_from_device_pointer!` hooks in `src/ParallelMCMC.jl`.
 
 ## Working on a new issue
 
@@ -187,8 +177,10 @@ The CI workflow builds docs from the `docs/` project after developing the curren
 
    ```julia
    using LiveServer
-   servedocs()
+   servedocs(include_files=["README.md"], skip_files=[joinpath("docs", "src", "index.md")])
    ```
+
+   The home page is generated from `README.md` by `docs/make.jl`, so edit the README rather than `docs/src/index.md`.
 
 4. If you want the extra CI parity check, run the doctests too:
 
@@ -200,11 +192,21 @@ The CI workflow builds docs from the `docs/` project after developing the curren
      doctest(ParallelMCMC)'
    ```
 
-If you update the landing-page animation, regenerate it with:
+The README animation and the German Credit figure are built by the scripts in `docs/figures`, which have their own environment:
 
 ```bash
-julia docs/src/assets/make_julia_deer_gif.jl
+julia --project=docs/figures docs/figures/deer_iterations.jl
+julia --project=docs/figures docs/figures/german_credit.jl
 ```
+
+The second script reads `docs/figures/german_credit_timings.csv` and `docs/figures/german_credit_reactant_timings.csv`.
+To refresh them, run `benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl` and `german_credit_reactant.jl` with `PMCMC_OUT` set to those paths.
+
+## Documentation previews
+
+Pull requests from branches of this repository get a preview of the built docs at `https://rsenne.github.io/ParallelMCMC.jl/previews/PR<number>/`.
+The docs workflow comments the link on the pull request, and the preview is deleted when the pull request closes.
+Pull requests from forks are built but not deployed.
 
 ## Making a new release
 

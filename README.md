@@ -14,67 +14,110 @@
 [![BestieTemplate](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/JuliaBesties/BestieTemplate.jl/main/docs/src/assets/badge.json)](https://github.com/JuliaBesties/BestieTemplate.jl)
 
 <p align="center">
-  <img src="docs/src/assets/julia_deer_posterior.gif" alt="DEER trajectory estimates improving on a Julia-logo-shaped posterior" width="620">
+  <img src="docs/src/assets/deer_iterations.gif" alt="DEER iterations converging to a sequential MALA chain on a three-mode posterior shaped like the Julia logo" width="100%">
 </p>
 
 <p align="center">
-  <em>DEER iterates on a synthetic Julia-logo-shaped posterior: orange trajectory estimates move toward the taped MALA path over repeated trajectory solves.</em>
+  <em>DEER on a 2,000-step MALA chain targeting a mixture of three Gaussians placed like the Julia logo. The grey sequential chain and the blue parallel iterate share the same random numbers, and the bottom panel shows the distance between them at every step.</em>
 </p>
 
 ## What this package does
 
-**ParallelMCMC.jl** implements *parallel-across-the-sequence* MCMC in Julia: instead of generating samples one at a time, an entire trajectory of $T$ correlated steps is solved *simultaneously*. This makes wall-clock time per sample sublinear in chain length on multi-core CPUs and GPUs, where conventional sequential MCMC scales linearly.
+ParallelMCMC.jl parallelizes Markov chain Monte Carlo *within* a single chain.
+Its main sampler draws the random numbers for a block of MALA transitions in advance, then solves for every state in the block at once with DEER, a Newton method whose linear solves are parallel scans.
+Running several chains at once also works, but it is experimental (see [Run several chains](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/#Run-several-chains)).
 
-The flagship algorithm is **DEER** (Lim et al. 2024; Gonzalez et al. 2024), which reformulates a chain of $T$ MALA steps as a fixed-point problem and solves it with Newton iterations. Each iteration linearizes the per-step transition around the current trajectory guess and resolves the resulting linear recursion in $O(\log T)$ parallel work via an associative prefix scan. With shared input randomness, DEER converges to the exact sequential MALA trace up to a numerical tolerance — typically in tens of iterations even for chains of tens of thousands of samples.
-
-The approach and its scaling tricks (stochastic Hutchinson Jacobian estimators, damping, sliding windows) are described in:
+The method is described in:
 
 > Zoltowski, D. M., Wu, S., Gonzalez, X., Kozachkov, L., & Linderman, S. W. (2025).
 > **Parallelizing MCMC Across the Sequence Length.** *NeurIPS 2025.*
 > [arXiv:2508.18413](https://arxiv.org/abs/2508.18413)
 
-### Samplers
+## Samplers
 
 | Sampler | Role |
 |---|---|
-| [`ParallelMALASampler`](src/interface.jl) | **Primary** — parallel-across-sequence MALA via DEER; $O(\log T)$ per solve |
-| [`MALASampler`](src/interface.jl) | Baseline — sequential MALA with a fixed step size |
-| [`AdaptiveMALASampler`](src/interface.jl) | Baseline — sequential MALA with dual-averaging step-size adaptation |
+| [`ParallelMALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.ParallelMALASampler) | MALA parallelized within the chain with DEER |
+| [`AdaptiveMALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.AdaptiveMALASampler) | Sequential MALA with step-size adaptation |
+| [`MALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.MALASampler) | Sequential MALA with a fixed step size |
 
-All samplers implement the [AbstractMCMC](https://github.com/TuringLang/AbstractMCMC.jl) interface and return [`FlexiChains`](https://pysm.dev/FlexiChains.jl) objects, so they slot into existing Turing.jl / AbstractMCMC workflows.
+All three implement the [AbstractMCMC](https://github.com/TuringLang/AbstractMCMC.jl) interface and return [FlexiChains](https://pysm.dev/FlexiChains.jl) objects.
 
+## Install
 
-### Quick start
-
-ParallelMCMC can be installed via Julia's package manager. In the Julia REPL, press `]` to enter pkg mode, then run:
+ParallelMCMC supports Julia 1.10 and later.
+Install it from the Julia REPL by pressing `]` and running:
 
 ```julia-repl
 pkg> add ParallelMCMC
 ```
 
+ParallelMCMC has no hard dependency on any AD backend or GPU package, so you only need to load the ones your model uses.
+In the example below we write the derivatives by hand, so ParallelMCMC is all we need.
+
+## A complete first run
+
+As an illustrative example, let's sample a two-dimensional standard normal, $\log p(x) = -\tfrac{1}{2}\lVert x\rVert^2$.
+To use `ParallelMALASampler`, we need two kinds of derivatives: the gradient, and the Hessian-vector product (HVP).
+
+The gradient $\nabla \log p(x) = -x$ is used by MALA to propose each move.
+Additionally, the DEER routine needs the derivative of each MALA transition, which involves the Hessian $\nabla^2 \log p(x)$.
+It never builds the full Hessian, though, and only multiplies it by probe vectors.
+So instead of a Hessian, the model takes a function `hvp(x, v)`, which returns $\nabla^2 \log p(x)\, v$ for whatever vector $v$ the sampler passes in.
+The Hessian of a standard normal is $-I$ at every $x$, so the HVP is just $-v$.
+
 ```julia
-using ParallelMCMC, FlexiChains
-using ADTypes, Enzyme
+using ParallelMCMC, Random
 
-logp(x)      = -0.5 * sum(abs2, x)            # 2-D standard normal
-grad_logp(x) = -x
+logdensity(x) = -sum(abs2, x) / 2
+gradient(x) = -x
+hvp(x, v) = -v
 
-model   = DensityModel(logp, grad_logp, 2; param_names=[:x1, :x2])
-sampler = ParallelMALASampler(0.1; T=64, jacobian=:stoch_diag,
-                              backend=AutoEnzyme())
-
-chain = sample(model, sampler, 500; chain_type=VNChain)
+model = DensityModel(logdensity, gradient, 2; hvp=hvp, param_names=[:x1, :x2])
+sampler = ParallelMALASampler(0.5; T=512)
+chain = sample(MersenneTwister(42), model, sampler, 1_024; initial_params=zeros(2))
 ```
 
-See the [Getting Started guide](docs/src/10-getting-started.md) for worked examples, GPU usage, Turing.jl integration, and step-size tuning.
+`0.5` is the MALA step size, and `T=512` makes DEER solve 512 transitions at a time.
+`T` does not change the length of the chain: `sample` still returns 1,024 samples.
+The draws should have a mean near 0 and a standard deviation near 1:
 
-## How to Cite
+```julia
+using Statistics
+mean(chain[:x1]), std(chain[:x1])
+```
+
+When the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/)).
+
+## Benchmark: German Credit
+
+To see how this does on a real problem, we reran the German Credit logistic regression from Zoltowski et al. (2025, Section 5.2), which has a 25-dimensional posterior.
+We timed one chain of $L$ samples three ways: parallel MALA on the GPU, sequential MALA on the CPU, and sequential MALA compiled for the GPU with Reactant.
+
+<p align="center">
+  <img src="docs/src/assets/german_credit.png" alt="Wall-clock time against chain length for parallel MALA on the GPU, sequential MALA compiled for the GPU, and sequential MALA on the CPU" width="560">
+</p>
+
+At $L = 64\,000$, parallel MALA is 4.6 times faster than the CPU chain and 2.8 times faster than the compiled GPU chain.
+Both use the same random numbers, and the parallel chain stayed within $3 \times 10^{-4}$ of the sequential one at every step.
+We ran these on one NVIDIA H200 NVL and 8 CPU cores, with [`german_credit.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl) and [`german_credit_reactant.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit_reactant.jl).
+
+## Useful docs
+
+- [Getting started](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/) walks through step-size tuning, running parallel MALA, and reading the result.
+- [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/) covers hand-written derivatives, automatic differentiation, batched functions, parameter names, and LogDensityProblems models.
+- [GPU execution](https://rsenne.github.io/ParallelMCMC.jl/dev/15-gpu/) explains when a GPU is worthwhile and shows a complete logistic regression example.
+- [Troubleshooting](https://rsenne.github.io/ParallelMCMC.jl/dev/16-troubleshooting/) covers common errors and failure modes.
+- [How the algorithm works](https://rsenne.github.io/ParallelMCMC.jl/dev/20-algorithms/) develops the DEER update and the diagonal parallel scan.
+- [API reference](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/) lists constructors and low-level building blocks.
+
+## How to cite
 
 If you use ParallelMCMC.jl in your work, please cite using the reference given in [CITATION.cff](https://github.com/rsenne/ParallelMCMC.jl/blob/main/CITATION.cff).
 
 ## Contributing
 
-If you want to contribute, start with the [contributing guide on GitHub](docs/src/90-contributing.md) or the [documentation site](https://rsenne.github.io/ParallelMCMC.jl/dev/90-contributing/).
+If you want to contribute, start with the [contributing guide](https://rsenne.github.io/ParallelMCMC.jl/dev/90-contributing/).
 
 ---
 

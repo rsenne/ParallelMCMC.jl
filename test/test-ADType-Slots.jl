@@ -7,6 +7,9 @@ using ParallelMCMC
 using ADTypes
 using Enzyme: Enzyme
 using ForwardDiff: ForwardDiff
+using Mooncake: Mooncake
+isdefined(@__MODULE__, :TestUtils) || include("utils.jl")
+using .TestUtils
 
 logp_slots(x) = -0.5 * dot(x, x)
 gradlogp_slots(x) = -x
@@ -376,16 +379,18 @@ end
         c_ad = sample(
             MersenneTwister(22),
             model_ad,
-            AdaptiveMALASampler(0.2; n_warmup=50),
+            AdaptiveMALASampler(0.2),
             100;
+            num_warmup=50,
             chain_type=CT_SLOTS,
             progress=false,
         )
         c_an = sample(
             MersenneTwister(22),
             model_an,
-            AdaptiveMALASampler(0.2; n_warmup=50),
+            AdaptiveMALASampler(0.2),
             100;
+            num_warmup=50,
             chain_type=CT_SLOTS,
             progress=false,
         )
@@ -474,7 +479,7 @@ end
     end
 
     @testset "AdaptiveMALASampler" begin
-        spl = AdaptiveMALASampler(0.2; n_warmup=10)
+        spl = AdaptiveMALASampler(0.2)
         _, s_a = ParallelMCMC.AbstractMCMC.step(MersenneTwister(74), model_a, spl)
         _, s_b = ParallelMCMC.AbstractMCMC.step(MersenneTwister(75), model_b, spl, s_a)
         @test s_b.model.source === model_b
@@ -482,7 +487,7 @@ end
 
     @testset "ParallelMALASampler" begin
         spl = ParallelMALASampler(0.05; T=8, backend=AutoForwardDiff())
-        _, s_a = ParallelMCMC.AbstractMCMC.step(MersenneTwister(76), model_a, spl)
+        _, s_a = step_into_first_block(MersenneTwister(76), model_a, spl)
         @test s_a.t == 1
         # Snapshot before re-solving, which reuses the workspace.
         x_replayed = copy(s_a.trajectory[:, 2])
@@ -493,7 +498,7 @@ end
         @test s_b.t == 1
         @test !(s_b.x ≈ x_replayed)
 
-        _, s_fresh = ParallelMCMC.AbstractMCMC.step(
+        _, s_fresh = step_into_first_block(
             MersenneTwister(77), model_b, spl; initial_params=x_resume
         )
         @test s_b.x ≈ s_fresh.x
@@ -537,4 +542,53 @@ end
     @test_throws ArgumentError sample(
         MersenneTwister(62), bare, s, 32; chain_type=CT_SLOTS, progress=false
     )
+end
+
+@testset "an AD gradient supplies the HVP when nothing else does" begin
+    rng = MersenneTwister(71)
+    x0 = randn(rng, D_SLOTS)
+    v = randn(rng, D_SLOTS)
+
+    @test ParallelMCMC._default_hvp_backend(AutoMooncake()) isa AutoMooncakeForward
+    @test ParallelMCMC._default_hvp_backend(AutoForwardDiff()) == AutoForwardDiff()
+    @test ParallelMCMC._default_hvp_backend(nothing) === nothing
+
+    @testset "$(nameof(typeof(b)))" for b in
+                                        (AutoForwardDiff(), AutoMooncake(), AutoEnzyme())
+        model = DensityModel(logp_slots, b, D_SLOTS)
+        m_r = ParallelMCMC._prepare_model(model, x0, 8, nothing)
+        @test m_r.hvp(x0, v) ≈ -v
+    end
+
+    @testset "batched" begin
+        T = 8
+        model = DensityModel(
+            logp_slots, AutoForwardDiff(), D_SLOTS; logdensity_batch=logp_batch_slots
+        )
+        m_r = ParallelMCMC._prepare_model(model, x0, T, nothing)
+        X = randn(rng, D_SLOTS, T)
+        V = randn(rng, D_SLOTS, T)
+        @test m_r.hvp_batch(X, V) ≈ -V
+    end
+
+    @testset "sampling matches an explicit forward backend" begin
+        model = DensityModel(logp_slots, AutoForwardDiff(), D_SLOTS)
+        c_default = sample(
+            MersenneTwister(72),
+            model,
+            ParallelMALASampler(0.05; T=16),
+            64;
+            chain_type=CT_SLOTS,
+            progress=false,
+        )
+        c_explicit = sample(
+            MersenneTwister(72),
+            model,
+            ParallelMALASampler(0.05; T=16, backend=AutoForwardDiff()),
+            64;
+            chain_type=CT_SLOTS,
+            progress=false,
+        )
+        @test c_default[:x] == c_explicit[:x]
+    end
 end

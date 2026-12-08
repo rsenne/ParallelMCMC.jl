@@ -4,6 +4,8 @@ using LinearAlgebra
 using Statistics
 
 using ParallelMCMC
+isdefined(@__MODULE__, :TestUtils) || include("utils.jl")
+using .TestUtils
 const MALA = ParallelMCMC.MALA
 
 using CUDA: CUDA
@@ -90,7 +92,7 @@ else
             logp_batch, gradlogp_batch, X_gpu, 0.1f0, Ξ_gpu, u_gpu
         )
 
-        @test Array(X_next_gpu) ≈ X_next_cpu atol=1.0f-5
+        @test Array(X_next_gpu) ≈ X_next_cpu atol = 1.0f-5
         @test Array(acc_gpu) == acc_cpu
     end
 
@@ -104,7 +106,7 @@ else
         # Scalar step on CPU
         logp_scalar = x -> -0.5f0 * dot(x, x)
         grad_scalar = x -> -x
-        x_scalar, acc_scalar = MALA.mala_step_full(logp_scalar, grad_scalar, x, 0.1f0, ξ, u)
+        x_scalar, acc_scalar = mala_step_full(logp_scalar, grad_scalar, x, 0.1f0, ξ, u)
 
         # Batched N=1 on GPU
         X_gpu = CUDA.CuArray(reshape(copy(x), D, 1))
@@ -115,7 +117,7 @@ else
             logp_batch, gradlogp_batch, X_gpu, 0.1f0, Ξ_gpu, u_gpu
         )
 
-        @test Array(vec(X_next_gpu)) ≈ x_scalar atol=1.0f-5
+        @test Array(vec(X_next_gpu)) ≈ x_scalar atol = 1.0f-5
         @test Bool(Array(acc_gpu)[1]) == acc_scalar
     end
 
@@ -227,7 +229,7 @@ else
 
         lq_gpu = MALA.logq_mala_batched(Y_gpu, X_gpu, G_gpu, 0.1f0)
 
-        @test Array(lq_gpu) ≈ lq_cpu atol=1.0f-4
+        @test Array(lq_gpu) ≈ lq_cpu atol = 1.0f-4
     end
 
     @testset "GPU large-scale (D=128, N=1024)" begin

@@ -12,10 +12,11 @@ using .DEERScan
 
 const DI = DifferentiationInterface
 
-export TapedRecursion,
-    DEERWorkspace, deer_update!, deer_update, solve, _prepare_hvp, _hvp_prepared, _hvp_nopre
+export TapedRecursion, DEERWorkspace, deer_update!, deer_update, solve
 
 """
+    TapedRecursion(step_fwd, jvp, tape; fwd_and_jvp=nothing, fwd_and_jvp_batch=nothing)
+
 Deterministic recursion driven by a pre-generated tape.
 
 - `step_fwd(x, tape_t)`: exact forward transition (may include MH accept/reject).
@@ -24,28 +25,35 @@ Deterministic recursion driven by a pre-generated tape.
 - `fwd_and_jvp(x, tape_t, v)`: optional fused function `-> (x_next, J·v)`.
 - `fwd_and_jvp_batch(Xbar, Z)`: optional batched function `-> (FT, Jt)`.
 """
-struct TapedRecursion{Ff,Fj,Ffj,Ffb,Tt}
+struct TapedRecursion{Ff,Fj,Ffj,Ffb,V<:AbstractVector}
     step_fwd::Ff
     jvp::Fj
     fwd_and_jvp::Ffj
     fwd_and_jvp_batch::Ffb
-    tape::Vector{Tt}
+    tape::V
 end
 
 function TapedRecursion(
-    step_fwd, jvp, tape::Vector; fwd_and_jvp=nothing, fwd_and_jvp_batch=nothing
+    step_fwd, jvp, tape::AbstractVector; fwd_and_jvp=nothing, fwd_and_jvp_batch=nothing
 )
     return TapedRecursion(step_fwd, jvp, fwd_and_jvp, fwd_and_jvp_batch, tape)
 end
 
 """
-Reusable buffers for allocation-light DEER updates and solves.
+    DEERWorkspace(S_template::AbstractMatrix, s0_template::AbstractVector)
+    DEERWorkspace(s0_template::AbstractVector, T::Integer)
 
-All buffers are created with the same array type / device placement as `S_template`
-(or `s0_template` for vector buffers), so the workspace is GPU-compatible when
-constructed from device-array templates.
+Reusable buffers for DEER updates and solves.
+
+Matrix buffers use the array type and device of `S_template`; vector buffers
+use those of `s0_template`.
+
+`probe_rng` is a random number generator on the device of `S_template`, or
+`nothing`. If it is set, the batched Hutchinson probes are drawn on the device,
+seeded from the caller's `rng`. Otherwise they are drawn on the host, and device
+arrays that require host staging also get CPU buffers for them.
 """
-struct DEERWorkspace{M,V,SW,HZ,H}
+struct DEERWorkspace{M,V,SW,HZ,H,R}
     A::M
     B::M
     Xbar::M
@@ -53,23 +61,65 @@ struct DEERWorkspace{M,V,SW,HZ,H}
     Zhost::HZ
     S_work::M
     S_tmp::M
-    diff_buf::M
     zbuf::V
     zhost::H
     jt_buf::V
     xbar_buf::V
     scan::SW
+    probe_rng::R
 end
 
-function DEERWorkspace(S_template::AbstractMatrix, s0_template::AbstractVector)
+"""
+    _device_probe_rng(Z) -> rng or nothing
+
+A random number generator on the device of `Z`, so Hutchinson probes need no
+copy from the host. Package extensions define it for their array types; the
+default `nothing` keeps the probes on the host.
+"""
+_device_probe_rng(::AbstractArray) = nothing
+
+# Fill `Z` with Rademacher probes, on the device when the workspace has a device RNG.
+function _probe_matrix!(Z::AbstractMatrix, rng::AbstractRNG, ws)
+    return _probe_matrix!(Z, rng, ws.Zhost, ws.probe_rng)
+end
+function _probe_matrix!(Z::AbstractMatrix, rng::AbstractRNG, host, ::Nothing)
+    return _rademacher_matrix!(Z, rng, host)
+end
+
+"""
+    _max_abs_change(S_new, S) -> (maximum(abs.(S_new .- S)), maximum(abs.(S_new)))
+
+Both maxima of the convergence test in one pass, so a device method needs only one
+reduction and one copy to the host.
+"""
+function _max_abs_change(S_new::AbstractArray{T}, S::AbstractArray) where {T}
+    size(S_new) == size(S) ||
+        throw(DimensionMismatch("S_new and S must have the same size"))
+    return mapreduce(
+        (a, b) -> (abs(a - b), abs(a)),
+        (x, y) -> (max(x[1], y[1]), max(x[2], y[2])),
+        S_new,
+        S;
+        init=(zero(real(T)), zero(real(T))),
+    )
+end
+
+function DEERWorkspace(
+    S_template::AbstractMatrix,
+    s0_template::AbstractVector;
+    probe_rng=_device_probe_rng(S_template),
+)
     A = similar(S_template)
     B = similar(S_template)
     Xbar = similar(S_template)
     Z = similar(S_template)
-    Zhost = needs_host_staging(Z) ? Matrix{eltype(S_template)}(undef, size(Z)...) : nothing
+    Zhost = if probe_rng === nothing && needs_host_staging(Z)
+        Matrix{eltype(S_template)}(undef, size(Z)...)
+    else
+        nothing
+    end
     S_work = similar(S_template)
     S_tmp = similar(S_template)
-    diff_buf = similar(S_template)
     zbuf = similar(s0_template)
     zhost = if needs_host_staging(zbuf)
         Vector{eltype(s0_template)}(undef, length(s0_template))
@@ -80,7 +130,7 @@ function DEERWorkspace(S_template::AbstractMatrix, s0_template::AbstractVector)
     xbar_buf = similar(s0_template)
     scan = DEERScan.AffineScanWorkspace(S_template)
     return DEERWorkspace(
-        A, B, Xbar, Z, Zhost, S_work, S_tmp, diff_buf, zbuf, zhost, jt_buf, xbar_buf, scan
+        A, B, Xbar, Z, Zhost, S_work, S_tmp, zbuf, zhost, jt_buf, xbar_buf, scan, probe_rng
     )
 end
 
@@ -147,57 +197,29 @@ function _batch_hvp_from_grad_prepared(
     return res isa Tuple ? first(res) : res
 end
 
-#=
----------------------------------------------------------------------------
-Reverse-on-grad HVP. Computes Hv as the gradient of
-`x -> pmcmc_dot(gradlogp(x), v)`, with `v` carried as a DI Constant context
-so a single `prepare_gradient` covers all subsequent Newton steps. The
-batched variant uses `B -> pmcmc_dotsum(grad_batch(B), V)` and exploits the
-column-independence of the user's batched gradient — its gradient w.r.t. B
-is the columnwise HVP.
-
-The reductions go through `pmcmc_dot`/`pmcmc_dotsum` (rather than `dot`/`sum`)
-so that on GPU the EnzymeExt reverse rules intercept them — otherwise Enzyme
-reverse-mode hits the `cuMemcpyDtoHAsync_v2` gc-transition abort (see the
-Enzyme rules in `ext/EnzymeExt.jl`).
-
-We bundle the closure with the prep so `prepare_gradient` and `gradient`
-see the same function instance (DI keys preparations on function identity).
----------------------------------------------------------------------------
-=#
-import ..ParallelMCMC: pmcmc_dot, pmcmc_dotsum, _REACTANT_LOAD_HINT
+# Compute H*v by differentiating dot(gradlogp(x), v). DI.Constant lets us
+# change v without preparing the gradient again. Batched gradients must treat
+# columns independently for this calculation to give columnwise HVPs.
+# The batch uses sum(G .* V), not dot(G, V): with CUDA.jl 6.4, reverse-mode
+# Enzyme returns `nothing` from the matrix dot. dot(vec(G), vec(V)) gives wrong
+# HVPs there and reads freed memory on 6.5.
+# Keep the closure with its preparation: DI requires the same function instance.
+import ..ParallelMCMC: _REACTANT_LOAD_HINT
 
 struct _HvpReverseClosure{F}
     grad::F
 end
-(c::_HvpReverseClosure)(x, v) = pmcmc_dot(c.grad(x), v)
+(c::_HvpReverseClosure)(x, v) = dot(c.grad(x), v)
 
 struct _BatchHvpReverseClosure{F}
     grad_batch::F
 end
-(c::_BatchHvpReverseClosure)(X, V) = pmcmc_dotsum(c.grad_batch(X), V)
+(c::_BatchHvpReverseClosure)(X, V) = sum(c.grad_batch(X) .* V)
 
-#=
-Pick the AD-HVP fallback strategy from the user's backend. Both are one AD pass
-over a hand-written `gradlogp`; an AD-derived gradient goes to
-`_make_hvp_fn_second_order` instead.
-
-  ForwardOnGrad()   — `pushforward(gradlogp, x, v)`. Routes through the
-                      `pmcmc_matmul` frule.
-  ReverseOnGrad()   — `gradient(x -> pmcmc_dot(gradlogp(x), v))`. Routes
-                      through the matmul and dot/sum rrules.
-
-These are singleton types rather than symbols so the choice dispatches
-statically — `_make_hvp_fn(_hvp_strategy(backend), ...)` resolves to one
-concrete method (and one concrete return type) at compile time, without
-relying on constant propagation through `===`.
-
-The routing follows DI's `hvp_mode`: a forward outer pass
-(`DI.ForwardOverAnything`) takes `ForwardOnGrad`, anything else
-`ReverseOnGrad`. Only the outer direction matters since we differentiate
-the already-built `gradlogp`. The mode is whatever the user's backend carries;
-nothing here substitutes one (see `_normalized_backend`).
-=#
+# Differentiate a supplied gradient in the direction chosen by DI.hvp_mode:
+# forward mode computes J*v; reverse mode differentiates dot(gradlogp(x), v).
+# Strategy types let dispatch select a concrete closure type. AD-derived
+# gradients use _make_hvp_fn_second_order instead.
 abstract type HVPStrategy end
 struct ForwardOnGrad <: HVPStrategy end
 struct ReverseOnGrad <: HVPStrategy end
@@ -248,12 +270,7 @@ function _batch_hvp_via_grad_reverse_prepared(
     return DI.gradient(f, prep, eff_backend, X, DI.Constant(V))
 end
 
-#=
-Strategy-dispatched factories. Each method returns a closure with one
-concrete type, so the call site `_make_hvp_fn(_hvp_strategy(backend), ...)`
-is type-stable: dispatch on the singleton `HVPStrategy` picks the method
-at compile time, and the returned closure type is statically known.
-=#
+# Each strategy returns its own concrete closure type.
 function _make_hvp_fn(
     ::ForwardOnGrad, gradlogp, backend::AbstractADType, x_template::AbstractVector
 )
@@ -409,11 +426,45 @@ function jac_diag_stoch(
     return d
 end
 
+#=
+Damping and clipping of the diagonal Jacobian, as in the parallel-mcmc reference
+code: J <- clamp(k J, -c, c). The offset is formed from the modified diagonal,
+u_t = f_t(s_{t-1}) - J s_{t-1}, so the fixed point does not move.
+=#
+_modifies_jacobian(k::Real, c::Real) = k != 1 || isfinite(c)
+
+function _modify_jacobian!(J::AbstractArray, k::Real, c::Real)
+    FT = eltype(J)
+    kT = convert(FT, k)
+    cT = convert(FT, c)
+    @. J = clamp(kT * J, -cT, cT)
+    return J
+end
+
+function _check_jacobian_modifiers(k::Real, c::Real)
+    0 < k ≤ 1 || throw(ArgumentError("jacobian_damping must be in (0,1]"))
+    c > 0 || throw(ArgumentError("jacobian_clip must be > 0"))
+    return nothing
+end
+
+function _depwarn_damping(damping::Real, caller::Symbol)
+    damping == 1 && return nothing
+    Base.depwarn(
+        "`damping` is deprecated and will be removed; use `jacobian_damping` and " *
+        "`jacobian_clip` instead. Relaxing the iterate can stop DEER from converging " *
+        "in at most `T` iterations.",
+        caller,
+    )
+    return nothing
+end
+
 """
 In-place DEER update.
 
-Writes the updated trajectory into `S_out` using `S_in` as the current iterate and
-workspace buffers for all internal temporaries that can be controlled here.
+Write one update of `S_in` into `S_out`, reusing buffers in `ws`.
+Both trajectories must have size `(length(s0_in), length(rec.tape))`.
+
+`jacobian_damping` and `jacobian_clip` modify the linearization; see [`solve`](@ref).
 """
 function deer_update!(
     ws::DEERWorkspace,
@@ -425,6 +476,8 @@ function deer_update!(
     damping::Real=1.0,
     probes::Int=1,
     rng::AbstractRNG=Random.default_rng(),
+    jacobian_damping::Real=1,
+    jacobian_clip::Real=1,
 )
     s0 = vec(s0_in)
     D, T = size(S_in)
@@ -434,6 +487,8 @@ function deer_update!(
     damping > 0 && damping ≤ 1 || throw(ArgumentError("damping must be in (0,1]"))
     probes ≥ 1 || throw(ArgumentError("probes must be ≥ 1"))
     size(ws.A) == (D, T) || throw(ArgumentError("workspace matrix size mismatch"))
+    _check_jacobian_modifiers(jacobian_damping, jacobian_clip)
+    modify = _modifies_jacobian(jacobian_damping, jacobian_clip)
 
     A = ws.A
     B = ws.B
@@ -447,18 +502,19 @@ function deer_update!(
             copyto!(Xbar, D + 1, S_in, 1, D * (T - 1))
         end
 
-        _rademacher_matrix!(Z, rng, ws.Zhost)
+        _probe_matrix!(Z, rng, ws)
 
         FT, Jt = rec.fwd_and_jvp_batch(Xbar, Z)
         @. A = Z * Jt
         for _ in 2:probes
-            _rademacher_matrix!(Z, rng, ws.Zhost)
+            _probe_matrix!(Z, rng, ws)
             _, Jt = rec.fwd_and_jvp_batch(Xbar, Z)
             @. A += Z * Jt
         end
         if probes > 1
             A .*= one(eltype(A)) / probes
         end
+        modify && _modify_jacobian!(A, jacobian_damping, jacobian_clip)
         @. B = FT - A * Xbar
     else
         zbuf = ws.zbuf
@@ -490,6 +546,7 @@ function deer_update!(
                 if probes > 1
                     jt_buf .*= one(eltype(jt_buf)) / probes
                 end
+                modify && _modify_jacobian!(jt_buf, jacobian_damping, jacobian_clip)
 
                 colstart = (t - 1) * D + 1
                 copyto!(A, colstart, jt_buf, 1, D)
@@ -499,6 +556,7 @@ function deer_update!(
             elseif jacobian === :diag
                 ft = rec.step_fwd(xbar, rec.tape[t])
                 jt = jac_diag_via_jvps(rec, xbar, t)
+                modify && _modify_jacobian!(jt, jacobian_damping, jacobian_clip)
                 colstart = (t - 1) * D + 1
                 copyto!(A, colstart, jt, 1, D)
                 @. xbar_buf = ft - jt * xbar
@@ -525,26 +583,98 @@ function deer_update(
     damping::Real=1.0,
     probes::Int=1,
     rng::AbstractRNG=Random.default_rng(),
+    jacobian_damping::Real=1,
+    jacobian_clip::Real=1,
 )
+    _depwarn_damping(damping, :deer_update)
     ws = DEERWorkspace(S, vec(s0_in))
     S_out = similar(S)
     deer_update!(
-        ws, S_out, rec, s0_in, S; jacobian=jacobian, damping=damping, probes=probes, rng=rng
+        ws,
+        S_out,
+        rec,
+        s0_in,
+        S;
+        jacobian=jacobian,
+        damping=damping,
+        probes=probes,
+        rng=rng,
+        jacobian_damping=jacobian_damping,
+        jacobian_clip=jacobian_clip,
     )
     return S_out
 end
 
+function _check_solve_args(maxiter, tol_abs, tol_rel, damping)
+    maxiter ≥ 1 || throw(ArgumentError("maxiter must be ≥ 1"))
+    tol_abs ≥ 0 || throw(ArgumentError("tol_abs must be ≥ 0"))
+    tol_rel ≥ 0 || throw(ArgumentError("tol_rel must be ≥ 0"))
+    damping > 0 && damping ≤ 1 || throw(ArgumentError("damping must be in (0,1]"))
+    return nothing
+end
+
+# `step(S_spare, S) -> (S_next, Δ_max, S_max)` may write into or free `S_spare`.
+function _deer_loop(step, S, S_spare, tol_abs, tol_rel, maxiter::Int)
+    converged = false
+    metric = Inf
+    iters = 0
+    for iter in 1:maxiter
+        iters = iter
+        S_next, Δ_max, S_max = step(S_spare, S)
+        metric = Δ_max / (tol_abs + tol_rel * S_max)
+        S_spare, S = S, S_next
+        if metric ≤ 1
+            converged = true
+            break
+        end
+    end
+    return S, S_spare, converged, iters, metric
+end
+
+function _warn_not_converged(maxiter, metric)
+    @warn "DEER did not converge in `maxiter = $maxiter` iterations " *
+        "(final metric $metric, needs ≤ 1). The returned trajectory is not " *
+        "an exact sequential trajectory. Raise `maxiter`, or set " *
+        "`jacobian_damping` or `jacobian_clip` to stabilise the solve."
+    return nothing
+end
+
 """
-Run DEER iterations until convergence.
+    solve(rec::TapedRecursion, s0; init=nothing, tol_abs=1e-4, tol_rel=1e-3,
+          maxiter=200, jacobian=:stoch_diag, damping=1.0, probes=1,
+          rng=Random.default_rng(), return_info=false, workspace=nothing,
+          copy_result=nothing, jacobian_damping=1, jacobian_clip=1, warn=true)
 
-When no workspace is supplied, one is created automatically. Supplying a
-pre-allocated `DEERWorkspace` is the intended path for repeated GPU solves.
+Run DEER until the change between iterates meets the tolerances or `maxiter`
+is reached. These defaults differ from those of `ParallelMALASampler`.
 
-If `workspace` is supplied, `copy_result` defaults to `true` so the returned
-trajectory is owned by the caller and will not be overwritten by a later solve
-using the same workspace. Set `copy_result=false` for allocation-sensitive
-internal loops; in that mode the returned trajectory may alias workspace-owned
-buffers such as `workspace.S_tmp`.
+Set `return_info=true` to return `(trajectory, info)`, where `info` has fields
+`converged`, `iters`, `metric`, `jacobian`, `damping`, `probes`,
+`jacobian_damping`, and `jacobian_clip`. Reaching `maxiter` logs a warning
+rather than throwing an error; pass `warn=false` to silence it.
+
+Pass a `DEERWorkspace` to reuse buffers across solves. Otherwise, one is created.
+
+With a supplied workspace, the result is copied by default so later solves
+cannot overwrite it. Set `copy_result=false` to skip that copy, but use or copy
+the result before reusing the workspace.
+
+Two keywords stabilise the Newton step when the linearized recursion amplifies
+errors, which happens for multimodal targets and large step sizes (Zoltowski et
+al. 2025, App. B). Each diagonal Jacobian estimate `J` is replaced with
+`clamp(jacobian_damping * J, -jacobian_clip, jacobian_clip)` before the scan.
+Damping by `k < 1` is the scale-ELK of Gonzalez et al. (2024). Both only change
+the linearization, so the fixed point is the same and the solve still finishes
+in at most `T` iterations. The defaults (`1` and `1`) match
+[`ParallelMALASampler`](@ref ParallelMCMC.ParallelMALASampler): no scaling, and
+entries clipped to `[-1, 1]`. Without clipping, one-probe `:stoch_diag` estimates on correlated targets often
+exceed 1 in magnitude, and rounding error can then grow along the scan until the
+solve runs far past `T` iterations. Pass `jacobian_clip=Inf` to use the
+estimate as is.
+
+`damping` is deprecated. It relaxes the iterate, `S ← (1 - damping) S_old +
+damping S_new`, which loses the `T`-iteration bound; use the Jacobian options
+instead.
 """
 function solve(
     rec::TapedRecursion,
@@ -560,15 +690,17 @@ function solve(
     return_info::Bool=false,
     workspace::Union{Nothing,DEERWorkspace}=nothing,
     copy_result::Union{Nothing,Bool}=nothing,
+    jacobian_damping::Real=1,
+    jacobian_clip::Real=1,
+    warn::Bool=true,
 )
     s0 = vec(s0_in)
     D = length(s0)
     T = length(rec.tape)
 
-    maxiter ≥ 1 || throw(ArgumentError("maxiter must be ≥ 1"))
-    tol_abs ≥ 0 || throw(ArgumentError("tol_abs must be ≥ 0"))
-    tol_rel ≥ 0 || throw(ArgumentError("tol_rel must be ≥ 0"))
-    damping > 0 && damping ≤ 1 || throw(ArgumentError("damping must be in (0,1]"))
+    _check_solve_args(maxiter, tol_abs, tol_rel, damping)
+    _depwarn_damping(damping, :solve)
+    _check_jacobian_modifiers(jacobian_damping, jacobian_clip)
 
     copy_result === nothing && (copy_result = workspace !== nothing)
 
@@ -587,41 +719,27 @@ function solve(
         copyto!(ws.S_work, init)
         ws.S_work
     end
-    S_new = ws.S_tmp
-
-    converged = false
-    last_metric = Inf
-    iters = 0
-
-    for iter in 1:maxiter
-        iters = iter
+    step = function (S_out, S_in)
         deer_update!(
             ws,
-            S_new,
+            S_out,
             rec,
             s0,
-            S;
+            S_in;
             jacobian=jacobian,
             damping=damping,
             probes=probes,
             rng=rng,
+            jacobian_damping=jacobian_damping,
+            jacobian_clip=jacobian_clip,
         )
-
-        @. ws.diff_buf = abs(S_new - S)
-        Δ_max = maximum(ws.diff_buf)
-        @. ws.diff_buf = abs(S_new)
-        S_scale = tol_abs + tol_rel * maximum(ws.diff_buf)
-        metric = Δ_max / S_scale
-
-        last_metric = metric
-        if metric ≤ 1
-            converged = true
-            S = S_new
-            break
-        end
-
-        S, S_new = S_new, S
+        return (S_out, _max_abs_change(S_out, S_in)...)
     end
+    S, _, converged, iters, last_metric = _deer_loop(
+        step, S, ws.S_tmp, tol_abs, tol_rel, maxiter
+    )
+
+    warn && !converged && _warn_not_converged(maxiter, last_metric)
 
     S_result = copy_result ? copy(S) : S
 
@@ -634,6 +752,8 @@ function solve(
         jacobian=jacobian,
         damping=damping,
         probes=probes,
+        jacobian_damping=jacobian_damping,
+        jacobian_clip=jacobian_clip,
     )
 end
 

@@ -5,7 +5,8 @@ using LogDensityProblems: LogDensityProblems
 
 """
     DensityModel(ld; param_names=nothing, hvp=nothing,
-                 logdensity_batch=nothing, grad_logdensity_batch=nothing, hvp_batch=nothing)
+                 logdensity_batch=nothing, grad_logdensity_batch=nothing, hvp_batch=nothing,
+                 value_grad_hvp_batch=nothing)
 
 Construct a `DensityModel` from any object implementing the
 [LogDensityProblems](https://github.com/tpapp/LogDensityProblems.jl) interface.
@@ -14,41 +15,21 @@ Construct a `DensityModel` from any object implementing the
 - `LogDensityProblems.capabilities(ld)` returning at least
   `LogDensityProblems.LogDensityOrder{1}` (i.e. gradient available).
 - `LogDensityProblems.dimension(ld)` -> `Int`
+- `LogDensityProblems.logdensity(ld, x)` -> `logp`
 - `LogDensityProblems.logdensity_and_gradient(ld, x)` -> `(logp, grad)`
 
 The optional `param_names` keyword accepts a collection of parameter names that will be used
 for the columns of the returned `FlexiChain` object. If omitted, a single vector-valued
 parameter named `:x` will be chosen, unless you also pass `param_names` to `sample(...)`.
 
-`hvp` and the batched slots are forwarded to `DensityModel`. Use a callable or
-explicit `DifferentiationInterface.SecondOrder` for HVPs; plain backends and
-`AutoReactant()` are unsupported. Batched derivatives require a hand-written
+`hvp` and the batched functions are forwarded to `DensityModel`. These models
+have no default HVP, so parallel MALA needs `hvp` or a sampler `backend`. A
+backend in `hvp`
+differentiates `logdensity_and_gradient`, so that function must be differentiable by the
+backend. If it is not (for example, it calls AD internally), pass an explicit
+`DifferentiationInterface.SecondOrder`, which differentiates `logdensity` twice instead.
+`AutoReactant()` is unsupported. Batched derivatives require a hand-written
 `logdensity_batch`.
-
-# Turing.jl / DynamicPPL example
-```julia
-using Turing, LogDensityProblems, ADTypes, Enzyme, ParallelMCMC, FlexiChains
-
-@model function mymodel(y)
-    μ ~ Normal(0, 1)
-    y ~ Normal(μ, 0.5)
-end
-
-obs = 1.5
-ld = DynamicPPL.LogDensityFunction(
-    mymodel(obs),
-    DynamicPPL.getlogjoint_internal,
-    DynamicPPL.LinkAll();
-    adtype=ADTypes.AutoEnzyme(),
-)
-
-model = DensityModel(ld; param_names=[:μ])
-chain = sample(model, AdaptiveMALASampler(0.3; n_warmup=500), 2_000;
-               chain_type=VNChain, discard_warmup=true, progress=true)
-```
-
-If DynamicPPL is loaded, the simpler one-step constructor `DensityModel(mymodel(obs))`
-is also available and extracts parameter names automatically.
 """
 function ParallelMCMC.DensityModel(
     ld;
@@ -57,6 +38,7 @@ function ParallelMCMC.DensityModel(
     logdensity_batch=nothing,
     grad_logdensity_batch=nothing,
     hvp_batch=nothing,
+    value_grad_hvp_batch=nothing,
 )
     caps = LogDensityProblems.capabilities(ld)
     caps isa LogDensityProblems.LogDensityOrder{0} && error(
@@ -78,6 +60,7 @@ function ParallelMCMC.DensityModel(
         logdensity_batch=logdensity_batch,
         grad_logdensity_batch=grad_logdensity_batch,
         hvp_batch=hvp_batch,
+        value_grad_hvp_batch=value_grad_hvp_batch,
     )
 end
 

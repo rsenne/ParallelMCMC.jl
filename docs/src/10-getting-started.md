@@ -1,235 +1,173 @@
-# Getting Started
+# Getting started
 
-ParallelMCMC.jl is built around **parallel-across-the-sequence** MCMC.  The core algorithm is [`ParallelMALASampler`](@ref), which solves an entire trajectory of correlated steps simultaneously.  [`MALASampler`](@ref) and [`AdaptiveMALASampler`](@ref) are sequential MALA baselines, included mainly for correctness testing and step-size exploration before running DEER.
+To illustrate how to use ParallelMCMC, this guide will sample from a two-dimensional banana-shaped density with parallel MALA.
 
-## Defining a model
+Our goal is to sample from the following distribution:
 
-All samplers take a [`DensityModel`](@ref) as their first argument.  A `DensityModel` wraps:
+```math
+\log p(x) = -\frac{1}{2}\left(\frac{x_1^2}{100} + \left(x_2 + 0.1\, x_1^2 - 1\right)^2\right).
+```
 
-- `logdensity(x) -> Real` — log-density of the target (up to a constant)
-- `grad_logdensity(x) -> AbstractVector` — its gradient
-- optional `hvp`, `logdensity_batch`, `grad_logdensity_batch`, and `hvp_batch` helpers for faster DEER Jacobian updates
-- `dim::Int` — dimension of the parameter space
+Its Hessian changes with $x$, so it tests the Hessian-vector products in a way that the Gaussian target [on the start page](index.md#A-complete-first-run) would not, as a Gaussian's Hessian is constant in $x$.
 
-```julia
-using ParallelMCMC, FlexiChains
-using ADTypes, Enzyme
+## Setup
 
-# Banana-shaped target in 2-D
-function logp(x)
-    -0.5 * (x[1]^2 / 100 + (x[2] + 0.1*x[1]^2 - 1)^2)
+Before we can sample, we need to install the necessary packages.
+We of course will need ParallelMCMC, but Parallel MALA also needs Hessian-vector products of the log-density.
+You can write these yourself [like we did before](index.md#A-complete-first-run), but often it is more convenient to get them from an automatic differentiation (AD) backend.
+
+ParallelMCMC does not have a hard dependency on any AD package, so you must load the one you want; this guide uses ForwardDiff.
+
+```julia-repl
+pkg> add ParallelMCMC ADTypes ForwardDiff FlexiChains AbstractMCMC
+```
+
+ADTypes provides `AutoForwardDiff()`, FlexiChains provides `ess` and `rhat`, and AbstractMCMC provides `MCMCThreads()`.
+
+```@example gs
+using ParallelMCMC
+using ADTypes, FlexiChains, ForwardDiff, Random
+using AbstractMCMC: MCMCThreads
+```
+
+## Define the target
+
+A [`DensityModel`](@ref) at minimum needs a log-density, a gradient, and the number of unconstrained parameters.
+The log-density may omit its normalizing constant.
+
+```@example gs
+function banana_logdensity(x)
+    a = x[2] + 0.1 * x[1]^2 - 1
+    return -(x[1]^2 / 100 + a^2) / 2
 end
 
-function grad_logp(x)
-    dx1 = -x[1]/100 - 0.2*x[1]*(x[2] + 0.1*x[1]^2 - 1)
-    dx2 = -(x[2] + 0.1*x[1]^2 - 1)
-    [dx1, dx2]
+function banana_gradient(x)
+    a = x[2] + 0.1 * x[1]^2 - 1
+    return [-x[1] / 100 - 0.2 * x[1] * a, -a]
 end
 
-model = DensityModel(logp, grad_logp, 2; param_names=[:x1, :x2])
+model = DensityModel(banana_logdensity, banana_gradient, 2; param_names=[:x1, :x2])
+nothing # hide
 ```
 
-### AD backends in derivative slots
+For now, we only specify the gradient (and not the HVP) as our immediate task is to tune the step size for MALA, which only requires the gradient.
+The gradient here is written by hand, but it does not have to be.
+[Defining models](@ref defining-models) shows how to get it from an AD backend instead.
 
-Derivative slots (`grad_logdensity`, `hvp`, `grad_logdensity_batch`, and `hvp_batch`) accept callables or `ADTypes.AbstractADType` backends. This is enough to build a model from only its log-density:
+## Tune the step size
 
-```julia
-model = DensityModel(logp, AutoEnzyme(), 2; param_names=[:x1, :x2])
-```
+MALA is sensitive to its step size, so it is important we use one that is properly tuned to our problem.
+If the step size is too large, most proposals are rejected; if it is too small, the chain moves slowly and successive samples are highly correlated.
+[`AdaptiveMALASampler`](@ref) tunes the step size during warmup, so we run it first and reuse the result.
 
-Hand-written and AD-derived slots can be mixed.
-
-### What a backend in `hvp` differentiates
-
-| `grad_logdensity` | `hvp` | what runs |
-|---|---|---|
-| callable | backend | one AD pass over your gradient |
-| backend | backend | `SecondOrder(hvp, grad_logdensity)` on `logdensity` |
-| either | `SecondOrder(...)` | that pair on `logdensity`, gradient slot unused |
-
-An explicit `SecondOrder` bypasses the gradient slot. Use it for an AD-derived HVP on Turing or LogDensityProblems models.
-
-See [GPU Execution](15-gpu.md) for backend compatibility.
-
-The batched pair differentiates `sum(logdensity_batch(X))`, so each output must depend only on the corresponding column of `X`. When `grad_logdensity` is a backend, omitting `grad_logdensity_batch` derives it automatically. Both batched derivative slots require `logdensity_batch`.
-
-[`ParallelMALASampler`](@ref)'s `backend` supplies missing HVPs. Omit it when the model supplies them.
-
----
-
-## ParallelMALASampler
-
-[`ParallelMALASampler`](@ref) reformulates a trajectory of `T` MALA steps as a fixed-point problem and solves it via Newton iterations, each of which costs $O(\log T)$ parallel work via an associative prefix scan.  Wall-clock time per sample is therefore sublinear in chain length on multi-core CPUs and GPUs.
-
-```julia
-sampler = ParallelMALASampler(0.1; T=64, jacobian=:stoch_diag, damping=0.5,
-                              backend=AutoEnzyme())
-
-chain = sample(model, sampler, 500;
-               chain_type=VNChain, progress=true)
-```
-
-`sample` requests 500 total samples.  Internally, DEER solves trajectories of length `T=64` and returns each column of the solved trajectory as a separate sample.  When the trajectory is exhausted a new noise tape is drawn and DEER re-solves from the last state.
-
-### Trajectory length `T`
-
-A larger `T` means more samples per DEER solve and better parallelism.  On GPU or with many CPU threads the cost per sample decreases roughly as $1/T$ (up to the $O(\log T)$ scan overhead).  A typical starting point is `T=64`; increase to `T=128` or `T=256` for long sampling runs on parallel hardware.
-
-### Jacobian modes
-
-The `jacobian` keyword controls how the per-step Jacobian is approximated during each Newton iteration:
-
-| Mode | Cost per step | Notes |
-|---|---|---|
-| `:stoch_diag` (default) | `probes` JVPs | Hutchinson estimator; scalable default for high dimensions |
-| `:diag` | `D` JVPs | Exact diagonal; useful for low-dimensional checks |
-
-For high-dimensional targets, `:stoch_diag` with a small number of `probes` is a good trade-off:
-
-```julia
-sampler = ParallelMALASampler(0.1; T=128, jacobian=:stoch_diag, probes=2,
-                              backend=AutoEnzyme())
-```
-
-### Damping
-
-Setting `damping < 1` blends the Newton update with the previous iterate, which improves convergence on poorly conditioned targets.  The default is `0.5`; values in `[0.3, 0.7]` are typical.
-
-### GPU execution
-
-The prefix-scan kernel runs as pure array broadcasts and is array-type-agnostic.  To run DEER on GPU:
-
-1. Implement `logdensity` and `grad_logdensity` using GPU-compatible operations.
-2. Pass for example, `backend = ADTypes.AutoEnzyme()` to `ParallelMALASampler`.
-3. Pass a `CuVector` as `initial_params` to `sample`.
-
-GPU execution has its own caveats (Turing models are CPU-only, `AutoEnzyme()` currently needs the `pmcmc_matmul` / `pmcmc_dot` / `pmcmc_dotsum` wrappers, gradients should avoid scalar indexing).  See [GPU Execution](15-gpu.md) for the worked example and the full set of limitations.
-
----
-
-## Turing.jl integration
-
-ParallelMCMC.jl integrates with Turing.jl models through the `DynamicPPL` and `LogDensityProblems` extensions.
-
-### One-step convenience constructor
-
-Load `DynamicPPL` (part of Turing.jl) and a single-argument `DensityModel` constructor becomes available:
-
-```julia
-using Turing, ParallelMCMC, FlexiChains
-
-@model function normal_model(y)
-    μ ~ Normal(0.0, 1.0)
-    y ~ Normal(μ, 0.5)
-end
-
-model = DensityModel(normal_model(1.5))   # param_names=[:μ] extracted automatically
-
-chain = sample(model, ParallelMALASampler(0.1; T=64, backend=AutoEnzyme()), 500;
-               chain_type=VNChain)
-```
-
-Much like Turing's own samplers, the resulting chain will always have parameters in the original (possibly constrained) space, even though the MCMC sampling itself is performed in unconstrained space.
-Furthermore, parameter names are automatically extracted from the Turing model (and will always be the same as those when using Turing's own samplers).
-
-Note that when sampling with a Turing model the returned chain will have `:logjoint`, `:logprior`, and `:loglikelihood` columns, since Turing models provide enough information to separate these contributions to the log-density.
-This is in contrast to sampling with a manually constructed `DensityModel`, which returns only a single `:logp` column.
-
-### Manual `LogDensityProblems` path
-
-For explicit control over the AD backend, construct the `LogDensityFunction`
-directly with DynamicPPL's `adtype` interface:
-
-```julia
-using Turing, LogDensityProblems, ADTypes
-using ParallelMCMC, FlexiChains
-
-ld = DynamicPPL.LogDensityFunction(
-    normal_model(1.5),
-    DynamicPPL.getlogjoint_internal,
-    DynamicPPL.LinkAll();
-    adtype=ADTypes.AutoEnzyme(),
+```@example gs
+tuning = sample(
+    MersenneTwister(42),
+    model,
+    AdaptiveMALASampler(0.1),
+    1;
+    num_warmup=500,
+    initial_params=zeros(2),
 )
 
-model = DensityModel(ld; param_names=[:μ])
+epsilon = last(vec(tuning[:step_size]))
 ```
 
-This also accepts any other `LogDensityProblems`-compatible object.
-As above, the returned chain will always contain parameters in the original space: the use of `LinkAll()` above only stipulates that MCMC sampling itself is to be performed in unconstrained space, and has no result on the form of the returned chain.
+The `num_warmup=500` keyword makes the sampler adapt its step size over 500 warmup transitions before it collects any draws (by default this is set to 1,000, so if you want fewer, set it!).
+`sample` leaves the initial point and the warmup out of the chain, so `tuning` holds the single draw that we specified.
+You might be curious why we ask for only a single sample.
+The reasoning is that once we have run the adaptation part of the algorithm, the step size is fixed.
+So, whether we draw 1, 2, or 1,000,000 samples, the tuned step size will always be the same.
+At some point this workflow can (and likely should) be turned into a simple utility function that only requires you to specify the number of warmup samples, but until then, this workflow is reliable.
 
----
-
-## Parallel chains
-
-All samplers support `MCMCThreads()`.  Start Julia with multiple threads (e.g. `julia -t 4`):
+If you want to look at the warmup itself, pass `discard_initial=0`.
+The chain then keeps the initial point and the warmup, and the number of samples counts them as well, so the same run needs 502 samples:
 
 ```julia
-chain = sample(model, ParallelMALASampler(0.1; T=64, backend=AutoEnzyme()),
-               MCMCThreads(), 500, 4;
-               chain_type=VNChain)
+full = sample(MersenneTwister(42), model, AdaptiveMALASampler(0.1), 502;
+              num_warmup=500, discard_initial=0, initial_params=zeros(2))
 ```
 
-`FlexiChains` computes R-hat and ESS across chains automatically:
+The first 501 samples have `:is_warmup` set, and `full[:step_size]` shows how the step size evolved over the run.
 
-```julia
-ess(chain)
+!!! tip "Check the tuned step size"
+    A tuned step size that collapses toward zero usually means that the gradient is wrong or that the parameters have very different scales.
+    Adaptation cannot fix either problem.
+
+## Run parallel MALA
+
+We can now pass the tuned step size to [`ParallelMALASampler`](@ref).
+This is the point where we need to specify how to calculate the HVP.
+Since the model has no hand-written HVP, we specify `backend=AutoForwardDiff()` to instruct the sampler to compute one by differentiating `banana_gradient`.
+
+```@example gs
+sampler = ParallelMALASampler(epsilon; T=64, backend=AutoForwardDiff())
+chain = sample(MersenneTwister(43), model, sampler, 2_000; initial_params=zeros(2))
 ```
 
-To calculate intra-chain metrics, you can pass `dims=:iter` [as described in the FlexiChains docs](https://pysm.dev/FlexiChains.jl/stable/summarising/#Individual-statistics):
+`T=64` sets how many transitions DEER solves together; this is independent of the total number of samples collected, which is still 2,000.
 
-```julia
-ess(chain; dims=:iter)
+## Choose `T` and the DEER controls
+
+Of the DEER settings, `T` matters most for speed.
+Each DEER iteration updates all `T` states of a block at once, and the solve usually needs far fewer iterations than `T`.
+In our tests on a logistic regression with 25 parameters, a block of 64 transitions took 12 to 16 iterations, while a block of 4096 took 23 to 31.
+[Zoltowski et al. (2025)](https://arxiv.org/abs/2508.18413) saw the same thing on a GPU, where whole chains of up to 64,000 MALA transitions converged in tens of iterations.
+
+This means that, *per sample,* a longer block needs far fewer sequential steps.
+On a GPU the default `T=64` leaves most of the available parallelism unused.
+Ultimately, we are limited by the memory and size of the GPU: once evaluating the model at `T` states takes noticeably longer than at one state, a longer block stops paying off.
+(On the other hand, a CPU has much less room for parallel work, so there a long block mostly adds work.)
+
+A simple way to choose `T` is to get the model sampling correctly with the default, then double `T` and time `sample` until it stops getting faster.
+In exact arithmetic the solve finishes within `T` iterations, so `maxiter` only comes into play once `T` is larger than it.
+
+The other keywords control the solve:
+
+- `jacobian=:stoch_diag`, the default, estimates the diagonal of each transition's Jacobian with `probes` random vectors. Each extra probe makes the estimate less noisy and costs one more Jacobian-vector product per transition.
+- `jacobian=:diag` computes the diagonal exactly with one Jacobian-vector product per parameter. Use it to check results on small models.
+- `jacobian_damping` and `jacobian_clip` scale and clip the Jacobian diagonal before each scan. The defaults suit most targets; for multimodal targets, try `jacobian_damping=0.5`. See [Damping and clipping the Jacobian](@ref damping-clipping-jacobian).
+- `maxiter`, `tol_abs`, and `tol_rel` decide when the solve stops. See [`ParallelMALASampler`](@ref) for the exact rule.
+
+If a block reaches `maxiter` before it meets the tolerances, the sampler still returns its states as samples and will log a warning for the run.
+[Troubleshooting](@ref troubleshooting) explains what to try in such a case.
+
+## Use the returned chain
+
+`sample` returns a [FlexiChains](https://juliabayes.org/FlexiChains.jl/) chain.
+Index it with the parameter names from the model, as in `chain[:x1]`, and use `chain[:logp]` to get the log-density of each sample.
+
+The chain numbers its iterations by the step at which each sample was taken, counting the initial point as step 1.
+`tuning` above starts at iteration 502, because the initial point and 500 warmup transitions came first.
+
+## Run several chains
+
+To check convergence, run several chains and compare them with $\hat{R}$.
+
+!!! warning "Multiple chains are experimental"
+    Parallel MALA and multiple chains both get their speed from the same hardware.
+    With many chains the hardware is already busy, so the extra work DEER does is no longer free, and plain sequential chains can end up faster.
+    [Zoltowski et al. (2025)](https://arxiv.org/abs/2508.18413) observed this on a GPU: with 32 chains, sequential MALA was slightly faster than parallel MALA.
+    Unfortunately, how best to split resources between more chains and longer chains is still an open question.
+
+Start Julia with several threads, for example `julia -t 4`, so that `MCMCThreads()` can run the chains at the same time:
+
+```@example gs
+chains = sample(
+    model,
+    sampler,
+    MCMCThreads(),
+    2_000,
+    4;
+    initial_params=fill(zeros(2), 4),
+)
+
+ess(chains)
 ```
 
----
-
-## [Specifying parameter names](@id parameter-names)
-
-For manually constructed `DensityModel`s, you can optionally specify parameter names with the `param_names` keyword.
-The resulting `FlexiChain` object will then have named entries for each parameter.
-
-If you do not specify `param_names`, the chain will store a single vector-valued parameter called `x` of length `D`.
-
-You can specify parameter names as a collection of either:
-
-- `Symbol`s (e.g. `[:x1, :x2]`);
-- `VarName`s (e.g. `[@varname(x[1]), @varname(x[2])]`) if `chain_type=VNChain`; or
-- A tuple of the above, *plus* a size. In this case, a total of `prod(size)` entries will be allocated to the named parameter, and the results in the chain will be reshaped to that size.
-
-The above can be mixed and matched as desired, as long as the total number of parameters matches the dimension of the model.
-For example:
-
-```julia
-# Three scalar parameters, called `x1` through `x3`
-model = DensityModel(...; param_names=[:x1, :x2, :x3])
-
-# One scalar parameter called `x`, and a 1x2 matrix parameter called `y`
-model = DensityModel(...; param_names=[:x, (:y, (1, 2))])
+```@example gs
+rhat(chains)
 ```
 
-For Turing.jl models, parameter names are automatically derived from the model and do not need to be specified manually.
-
----
-
-## Sequential MALA baselines
-
-[`MALASampler`](@ref) and [`AdaptiveMALASampler`](@ref) are standard sequential MALA implementations.  They are useful for:
-
-- Verifying that a model and step size are set up correctly before running DEER
-- Obtaining a reference chain to compare against
-- Step-size exploration (run `AdaptiveMALASampler` first, read off the frozen `ε̄`, pass it to `ParallelMALASampler`)
-
-```julia
-# Step 1: find a good step size with adaptive MALA
-baseline = sample(model, AdaptiveMALASampler(0.1; n_warmup=500), 600;
-                  chain_type=VNChain, discard_warmup=true)
-
-# Read off the frozen step size from the last internal value
-eps_tuned = baseline[end, :step_size, 1]
-
-# Step 2: run DEER with the tuned step size
-chain = sample(model, ParallelMALASampler(eps_tuned; T=64, backend=AutoEnzyme()), 2_000;
-               chain_type=VNChain)
-```
-
-See the [`MALASampler`](@ref) and [`AdaptiveMALASampler`](@ref) reference pages for the full keyword listing.
+When sampling with multiple chains, `initial_params` should now contain one starting point per chain.
+Each chain runs on its own thread and still solves blocks of `T` transitions with DEER.

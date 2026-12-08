@@ -131,7 +131,8 @@ gradlogp_iface(x) = -x
         sampler = MALASampler(0.1)
 
         chain = sample(model, sampler, 100; progress=false)
-        @test length(chain) == 100
+        @test chain isa VNChain
+        @test FlexiChains.niters(chain) == 100
     end
 
     @testset "sample() with chain_type=Chains" begin
@@ -144,7 +145,7 @@ gradlogp_iface(x) = -x
         @test FlexiChains.niters(chain) == 200
 
         # Parameter columns present
-        @test only(FlexiChains.parameters(chain)) == @varname(x)
+        @test only(FlexiChains.parameters(chain)) == @vn(x)
 
         # Internal columns present
         @test Set(FlexiChains.extras(chain)) == Set(FlexiChains.Extra.([:logp, :accepted]))
@@ -226,7 +227,7 @@ gradlogp_iface(x) = -x
             )
 
             @test chain isa VNChain
-            @test FlexiChains.parameters(chain) == [@varname(mu), @varname(sigma)]
+            @test FlexiChains.parameters(chain) == [@vn(mu), @vn(sigma)]
         end
 
         @testset "with vector-valued symbols" begin
@@ -251,12 +252,12 @@ gradlogp_iface(x) = -x
                 50;
                 chain_type=VNChain,
                 progress=false,
-                param_names=[@varname(param) => (2,)],
+                param_names=[@vn(param) => (2,)],
             )
 
             @test chain isa VNChain
-            @test FlexiChains.parameters(chain) == [@varname(param)]
-            @test size(chain[@varname(param), stack = true]) == (50, 1, 2)
+            @test FlexiChains.parameters(chain) == [@vn(param)]
+            @test size(chain[@vn(param), stack = true]) == (50, 1, 2)
         end
     end
 
@@ -287,7 +288,7 @@ gradlogp_iface(x) = -x
         @testset "VNChain" begin
             chain = sample(model, sampler, 50; chain_type=VNChain, progress=false)
             @test chain isa VNChain
-            @test FlexiChains.parameters(chain) == [@varname(mu), @varname(sigma)]
+            @test FlexiChains.parameters(chain) == [@vn(mu), @vn(sigma)]
         end
     end
 
@@ -313,5 +314,33 @@ gradlogp_iface(x) = -x
 
         vars = vec(var(post; dims=1))
         @test maximum(abs.(vars .- 1.0)) < 0.15
+    end
+
+    @testset "num_warmup drops the same steps for every sampler" begin
+        model = DensityModel(logp_iface, gradlogp_iface, 2; hvp=(x, v) -> -v)
+        iters(chain) = collect(parent(FlexiChains.iter_indices(chain)))
+        samplers = (
+            MALASampler(0.2), AdaptiveMALASampler(0.2), ParallelMALASampler(0.2; T=8)
+        )
+        for sampler in samplers
+            kw = (; initial_params=zeros(2), progress=false)
+            chain = sample(MersenneTwister(16), model, sampler, 10; num_warmup=20, kw...)
+            @test iters(chain) == 22:31
+
+            # The kept draws are the last 10 of the run that keeps everything.
+            full = sample(
+                MersenneTwister(16),
+                model,
+                sampler,
+                31;
+                num_warmup=20,
+                discard_initial=0,
+                kw...,
+            )
+            @test vec(chain[:logp]) == vec(full[:logp])[22:31]
+
+            chain = sample(MersenneTwister(16), model, sampler, 10; num_warmup=0, kw...)
+            @test iters(chain) == 1:10
+        end
     end
 end

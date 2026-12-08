@@ -8,13 +8,10 @@ export MALAWorkspace,
     logq_mala!,
     mala_step_taped,
     mala_step_taped!,
-    run_mala_sequential_taped,
     mala_proposal,
     mala_proposal!,
     mala_logα,
     mala_logα!,
-    mala_accept_indicator,
-    mala_step_full,
     mala_step_with_logα,
     mala_step_with_logα!,
     mala_step_surrogate_sigmoid,
@@ -49,8 +46,7 @@ _logdet_M(cholM::Cholesky) = logdet(cholM)
 """
 Reusable scratch buffers for allocation-light MALA primitives.
 
-All vectors are created with the same array type / device placement as `x_template`,
-so this workspace is GPU-compatible when constructed from a `CuVector`.
+All vectors have the same array type and device as `x`.
 """
 struct MALAWorkspace{V}
     g_x::V
@@ -85,8 +81,8 @@ end
 """
 Reusable scratch buffers for batched MALA primitives.
 
-Matrix buffers have the same size, eltype, and device placement as `X_template`.
-Vector buffers have length `size(X_template, 2)`.
+Matrix buffers have the same size, eltype, and device as `X`.
+Vector buffers have length `size(X, 2)`.
 """
 struct MALABatchedWorkspace{M,V,RM,BV,BM}
     G_X::M
@@ -216,12 +212,24 @@ function mala_proposal!(
 )
     length(x) == length(ξ) || throw(DimensionMismatch("x and ξ must have the same length"))
     copyto!(ws.g_x, gradlogp(x))
-    sqrt2ϵ = sqrt(2 * ϵ)
+    return _mala_proposal_from_grad!(y, ws, x, ws.g_x, ϵ, ξ; cholM=cholM)
+end
 
+# The proposal for a known gradient `g` at `x`.
+function _mala_proposal_from_grad!(
+    y::AbstractVector,
+    ws::MALAWorkspace,
+    x::AbstractVector,
+    g::AbstractVector,
+    ϵ::Real,
+    ξ::AbstractVector;
+    cholM=nothing,
+)
+    sqrt2ϵ = sqrt(2 * ϵ)
     if cholM === nothing
-        @. y = x + ϵ * ws.g_x + sqrt2ϵ * ξ
+        @. y = x + ϵ * g + sqrt2ϵ * ξ
     else
-        _apply_M!(ws.μ, ws.g_x, cholM, ws.solve_buf)
+        _apply_M!(ws.μ, g, cholM, ws.solve_buf)
         _apply_L!(ws.r, ξ, cholM)
         @. y = x + ϵ * ws.μ + sqrt2ϵ * ws.r
     end
@@ -313,59 +321,6 @@ function mala_step_taped(
     return x_next
 end
 
-"""
-Run sequential taped MALA for T steps.
-
-Returns:
-- xs: Vector of states length T+1, xs[1]=x0, xs[t+1]=x_t
-"""
-function run_mala_sequential_taped(
-    logp,
-    gradlogp,
-    x0::AbstractVector,
-    ϵ::Real,
-    ξs::Vector{<:AbstractVector},
-    us::AbstractVector;
-    cholM=nothing,
-)
-    T = length(us)
-    length(ξs) == T || throw(DimensionMismatch("ξs and us must have the same length"))
-    xs = Vector{typeof(x0)}(undef, T + 1)
-    xs[1] = copy(x0)
-
-    ws = MALAWorkspace(x0)
-    x = copy(x0)
-    x_next = similar(x0)
-
-    for t in 1:T
-        mala_step_taped!(x_next, ws, logp, gradlogp, x, ϵ, ξs[t], us[t]; cholM=cholM)
-        xs[t + 1] = copy(x_next)
-        x, x_next = x_next, x
-    end
-    return xs
-end
-
-"""
-Primal accept indicator for a taped MALA step.
-Returns a float in {0, 1} matching the precision of `u`.
-"""
-function mala_accept_indicator(
-    logp, gradlogp, x::AbstractVector, ϵ::Real, ξ::AbstractVector, u::Real; cholM=nothing
-)
-    ws = MALAWorkspace(x)
-    mala_proposal!(ws.y, ws, logp, gradlogp, x, ϵ, ξ; cholM=cholM)
-    logα = mala_logα!(ws, logp, gradlogp, x, ws.y, ϵ; cholM=cholM)
-    FP = typeof(float(u))
-    return (log(u) < logα) ? one(FP) : zero(FP)
-end
-
-function mala_step_full(
-    logp, gradlogp, x::AbstractVector, ϵ::Real, ξ::AbstractVector, u::Real; cholM=nothing
-)
-    x_next, accepted, _ = mala_step_with_logα(logp, gradlogp, x, ϵ, ξ, u; cholM=cholM)
-    return x_next, accepted
-end
-
 function mala_step_with_logα(
     logp, gradlogp, x::AbstractVector, ϵ::Real, ξ::AbstractVector, u::Real; cholM=nothing
 )
@@ -411,7 +366,63 @@ function mala_step_with_logα!(
 end
 
 """
-Stop-gradient surrogate step used for Jacobians.
+    mala_step_cached!(x_next, ws, logp, gradlogp, x, logp_x, grad_x, ε, ξ, u; cholM=nothing)
+        -> (x_next, accepted, logα, logp_next, grad_next)
+
+Same step as [`mala_step_with_logα!`](@ref), but `logp(x)` and `gradlogp(x)` are passed in
+as `logp_x` and `grad_x`, so the step evaluates `logp` and `gradlogp` once each, at the
+proposal. It returns the log-density and gradient at `x_next` for the next step.
+
+`grad_next` is a new array when the proposal is accepted and `grad_x` otherwise. Neither
+aliases `ws`, so a later step cannot overwrite it.
+"""
+function mala_step_cached!(
+    x_next::AbstractVector,
+    ws::MALAWorkspace,
+    logp,
+    gradlogp,
+    x::AbstractVector,
+    logp_x::Real,
+    grad_x::AbstractVector,
+    ϵ::Real,
+    ξ::AbstractVector,
+    u::Real;
+    cholM=nothing,
+)
+    length(x) == length(ξ) || throw(DimensionMismatch("x and ξ must have the same length"))
+    length(x_next) == length(x) ||
+        throw(DimensionMismatch("x_next must have the same length as x"))
+    length(grad_x) == length(x) ||
+        throw(DimensionMismatch("grad_x must have the same length as x"))
+    length(ws.y) == length(x) ||
+        throw(DimensionMismatch("workspace must match length of x"))
+    0.0 < u < 1.0 || throw(ArgumentError("u must be in (0, 1)"))
+
+    _mala_proposal_from_grad!(ws.y, ws, x, grad_x, ϵ, ξ; cholM=cholM)
+    logp_y = logp(ws.y)
+    copyto!(ws.g_y, gradlogp(ws.y))
+
+    logq_yx = logq_mala!(ws, ws.y, x, grad_x, ϵ; cholM=cholM)
+    logq_xy = logq_mala!(ws, x, ws.y, ws.g_y, ϵ; cholM=cholM)
+    logα = (logp_y + logq_xy) - (logp_x + logq_yx)
+
+    accepted = log(u) < logα
+    if accepted
+        copyto!(x_next, ws.y)
+        return x_next, true, logα, logp_y, copy(ws.g_y)
+    else
+        copyto!(x_next, x)
+        return x_next, false, logα, logp_x, grad_x
+    end
+end
+
+"""
+    mala_step_surrogate_sigmoid(logp, gradlogp, x, ϵ, ξ, u; cholM=nothing)
+
+MALA step with the accept test replaced by a sigmoid, used for Jacobians.
+
+Returns `g * y + (1 - g) * x`, where `y` is the proposal built from the noise
+`ξ`, `logα` is its log acceptance ratio, and `g = sigmoid(logα - log(u))`.
 """
 function mala_step_surrogate_sigmoid(
     logp, gradlogp, x::AbstractVector, ϵ::Real, ξ::AbstractVector, u::Real; cholM=nothing
@@ -548,9 +559,10 @@ function mala_step_batched(
 end
 
 """
-Batched fused surrogate forward step and JVP over columns.
+Batched MALA forward step and JVP of the sigmoid surrogate over columns.
 
-`X`, `Ξ`, and `Z` are all D×T, and `u` has length T.
+`FT` is the exact step with a hard accept test. Only the JVP `Jt` uses the
+sigmoid surrogate. `X`, `Ξ`, and `Z` are all D×T, and `u` has length T.
 Returns `(FT, Jt)` where both outputs are D×T.
 """
 function mala_step_batched_fwd_and_jvp!(
@@ -560,6 +572,55 @@ function mala_step_batched_fwd_and_jvp!(
     logp_batch,
     gradlogp_batch,
     hvp_batch,
+    X::AbstractMatrix,
+    ε::Real,
+    Ξ::AbstractMatrix,
+    u::AbstractVector,
+    Z::AbstractMatrix;
+    cholM=nothing,
+)
+    return _mala_step_batched_fwd_and_jvp!(
+        FT,
+        Jt,
+        ws,
+        SeparateBatchEval(logp_batch, gradlogp_batch, hvp_batch),
+        X,
+        ε,
+        Ξ,
+        u,
+        Z;
+        cholM=cholM,
+    )
+end
+
+struct SeparateBatchEval{F,G,H}
+    logp_batch::F
+    gradlogp_batch::G
+    hvp_batch::H
+end
+
+function _value_grad_hvp!(lp, G, Hv, value_grad_hvp_batch, X, V)
+    lp_X, G_X, Hv_X = value_grad_hvp_batch(X, V)
+    copyto!(lp, lp_X)
+    copyto!(G, G_X)
+    copyto!(Hv, Hv_X)
+    return nothing
+end
+
+#= Copy each result before the next call: hand-written batched functions often
+return a buffer that the next call overwrites. =#
+function _value_grad_hvp!(lp, G, Hv, e::SeparateBatchEval, X, V)
+    copyto!(G, e.gradlogp_batch(X))
+    copyto!(lp, e.logp_batch(X))
+    copyto!(Hv, e.hvp_batch(X, V))
+    return nothing
+end
+
+function _mala_step_batched_fwd_and_jvp!(
+    FT::AbstractMatrix,
+    Jt::AbstractMatrix,
+    ws::MALABatchedWorkspace,
+    value_grad_hvp_batch,
     X::AbstractMatrix,
     ε::Real,
     Ξ::AbstractMatrix,
@@ -577,17 +638,19 @@ function mala_step_batched_fwd_and_jvp!(
     εT = convert(eltype(X), ε)
     oneT = one(eltype(X))
 
-    copyto!(ws.G_X, gradlogp_batch(X))
+    _value_grad_hvp!(ws.lp_X, ws.G_X, ws.Hv_X, value_grad_hvp_batch, X, Z)
     _apply_M_batched!(ws.MG_X, ws.G_X, cholM, ws.solve_tmp)
     _apply_L_batched!(ws.LΞ, Ξ, cholM)
     @. ws.Y = X + εT * ws.MG_X + sqrt(2 * εT) * ws.LΞ
 
-    copyto!(ws.lp_X, logp_batch(X))
-    copyto!(ws.lp_Y, logp_batch(ws.Y))
-    copyto!(ws.G_Y, gradlogp_batch(ws.Y))
+    _apply_M_batched!(ws.M_Hv_X, ws.Hv_X, cholM, ws.solve_tmp)
+    @. ws.W = Z + εT * ws.M_Hv_X
 
-    logq_mala_batched!(ws.lq_YX, ws, ws.Y, X, ws.G_X, εT; cholM=cholM)
-    logq_mala_batched!(ws.lq_XY, ws, X, ws.Y, ws.G_Y, εT; cholM=cholM)
+    _value_grad_hvp!(ws.lp_Y, ws.G_Y, ws.Hv_Y, value_grad_hvp_batch, ws.Y, ws.W)
+
+    # `ε`, not `εT`: under Reactant tracing `εT` is a traced number, not a `Real`.
+    logq_mala_batched!(ws.lq_YX, ws, ws.Y, X, ws.G_X, ε; cholM=cholM)
+    logq_mala_batched!(ws.lq_XY, ws, X, ws.Y, ws.G_Y, ε; cholM=cholM)
 
     @. ws.logα = (ws.lp_Y + ws.lq_XY) - (ws.lp_X + ws.lq_YX)
     @. ws.logu = log(u)
@@ -596,11 +659,6 @@ function mala_step_batched_fwd_and_jvp!(
     copyto!(ws.accepted_row, ws.accepted)
     @. FT = ifelse(ws.accepted_row, ws.Y, X)
 
-    copyto!(ws.Hv_X, hvp_batch(X, Z))
-    _apply_M_batched!(ws.M_Hv_X, ws.Hv_X, cholM, ws.solve_tmp)
-    @. ws.W = Z + εT * ws.M_Hv_X
-
-    copyto!(ws.Hv_Y, hvp_batch(ws.Y, ws.W))
     _apply_M_batched!(ws.MG_Y, ws.G_Y, cholM, ws.solve_tmp)
     _apply_M_batched!(ws.M_Hv_Y, ws.Hv_Y, cholM, ws.solve_tmp)
     @. ws.R = X - ws.Y - εT * ws.MG_Y
