@@ -26,9 +26,10 @@ first draw, and for `AdaptiveMALASampler` that transition still used an
 adapting step size. =#
 _default_discard_initial(num_warmup::Int) = num_warmup > 0 ? num_warmup + 1 : 0
 
+# Not `_`: Julia 1.10 cannot lower an all-underscore argument in a method with keywords.
 function _warmup_kwargs(
     ::Union{MALASampler,ParallelMALASampler},
-    _;
+    N;
     num_warmup::Int=0,
     discard_initial::Union{Nothing,Int}=nothing,
     kwargs...,

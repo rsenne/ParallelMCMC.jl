@@ -532,7 +532,9 @@ end
     mu = vec(mean(post; dims=1))
     vars = vec(var(post; dims=1))
 
-    @test maximum(abs.(mu)) < 0.15
+    #= The chain for this seed differs between Julia versions. Over 11 seeds on 1.10
+    the largest |mean| ranged from 0.03 to 0.16, so 0.15 failed on 1.10 by chance. =#
+    @test maximum(abs.(mu)) < 0.2
     @test maximum(abs.(vars .- 1.0)) < 0.25
 end
 
