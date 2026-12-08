@@ -773,7 +773,7 @@ for TKey in (Symbol, VarName)
         logp = Vector{FP}(undef, N)
 
         for i in 1:N
-            vals[i, :] .= samples[i].x
+            vals[i, :] .= _on_host(samples[i].x)
             logp[i] = samples[i].logp
         end
 

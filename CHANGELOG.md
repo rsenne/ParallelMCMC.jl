@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chains from `MALASampler`, `AdaptiveMALASampler` and `ParallelMALASampler`
   number their iterations from `discard_initial + 1` in steps of `thinning`,
   as AbstractMCMC counts them. They used to run `1:N` whatever was discarded.
+- `sample` no longer fails at the end when `MALASampler` or
+  `AdaptiveMALASampler` runs on `CuArray`s, or when `ParallelMALASampler` does
+  with a `callback` or `initial_state`. Each sample is now copied to the host
+  before it goes into the chain.
 
 ### Changed
 
