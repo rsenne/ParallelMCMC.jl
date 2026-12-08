@@ -18,7 +18,12 @@ const OUTPUT = joinpath(@__DIR__, "..", "src", "assets", "german_credit.png")
 
 const SERIES = [
     (DATA, "DEER MALA, GPU", "parallel MALA, GPU", :circle),
-    (DATA_REACTANT, "MALA, GPU, compiled loop", "sequential MALA, GPU, compiled", :utriangle),
+    (
+        DATA_REACTANT,
+        "MALA, GPU, compiled loop",
+        "sequential MALA, GPU, compiled",
+        :utriangle,
+    ),
     (DATA, "MALA, CPU", "sequential MALA, CPU", :rect),
 ]
 
