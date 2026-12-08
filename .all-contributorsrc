@@ -2,8 +2,7 @@
   "projectName": "ParallelMCMC.jl",
   "projectOwner": "JuliaBayes",
   "files": [
-    "README.md",
-    "docs/src/index.md"
+    "README.md"
   ],
   "commitType": "docs",
   "commitConvention": "angular",
