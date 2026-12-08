@@ -31,7 +31,7 @@ License: GPL-3.0
 LicenseCopyrightHolders: Ryan Senne
 MarkdownIndentation: 2
 PackageName: ParallelMCMC
-PackageOwner: rsenne
+PackageOwner: JuliaBayes
 PackageUUID: 1a970f40-4406-51c9-a967-cb3143c111e8
 RunJuliaNightlyOnCI: false
 StrategyConfirmIncluded: true

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The repository moved to
+  [JuliaBayes/ParallelMCMC.jl](https://github.com/JuliaBayes/ParallelMCMC.jl),
+  and the docs now live at
+  [juliabayes.org/ParallelMCMC.jl](https://juliabayes.org/ParallelMCMC.jl).
+
 ## [0.3.0] - 2026-12-08
 
 ### Upgrading from 0.2

@@ -1,6 +1,6 @@
 {
   "projectName": "ParallelMCMC.jl",
-  "projectOwner": "rsenne",
+  "projectOwner": "JuliaBayes",
   "files": [
     "README.md",
     "docs/src/index.md"

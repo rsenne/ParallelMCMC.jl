@@ -4,11 +4,11 @@ Thanks for your interest in improving ParallelMCMC.jl.
 
 We welcome contributions of all kinds: code, documentation, examples, benchmarks, issue reports, and review feedback.
 
-Please be respectful and follow the [Code of Conduct](https://github.com/rsenne/ParallelMCMC.jl/blob/main/CODE_OF_CONDUCT.md).
+Please be respectful and follow the [Code of Conduct](https://github.com/JuliaBayes/ParallelMCMC.jl/blob/main/CODE_OF_CONDUCT.md).
 
 ## Bug reports and discussions
 
-If you think you found a bug, feel free to open an [issue](https://github.com/rsenne/ParallelMCMC.jl/issues).
+If you think you found a bug, feel free to open an [issue](https://github.com/JuliaBayes/ParallelMCMC.jl/issues).
 Focused suggestions and feature requests are also welcome there.
 For larger changes, please start with an issue or discussion before opening a pull request.
 

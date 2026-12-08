@@ -112,7 +112,7 @@ jobs:
       - name: Comment the preview link on the pull request
         if: github.event_name == 'pull_request'
         run: |
-          url="https://rsenne.github.io/ParallelMCMC.jl/previews/PR${PR}/"
+          url="https://juliabayes.org/ParallelMCMC.jl/previews/PR${PR}/"
           if ! gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate --jq '.[].body' | grep -qF "$url"; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Documentation preview: $url"
           fi
