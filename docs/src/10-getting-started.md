@@ -8,13 +8,13 @@ Our goal is to sample from the following distribution:
 \log p(x) = -\frac{1}{2}\left(\frac{x_1^2}{100} + \left(x_2 + 0.1\, x_1^2 - 1\right)^2\right).
 ```
 
-Its Hessian changes with $x$, so it tests the Hessian-vector products in a way that the Gaussian target [on the start page](index.md#Quick-start) would not, as a Gaussian's Hessian is constant in $x$.
+Its Hessian changes with $x$, so it tests the Hessian-vector products in a way that the Gaussian target [on the start page](index.md#A-complete-first-run) would not, as a Gaussian's Hessian is constant in $x$.
 
 ## Setup
 
 Before we can sample, we need to install the necessary packages.
 We of course will need ParallelMCMC, but Parallel MALA also needs Hessian-vector products of the log-density.
-You can write these yourself [like we did before](index.md#Quick-start), but often it is more convenient to get them from an automatic differentiation (AD) backend.
+You can write these yourself [like we did before](index.md#A-complete-first-run), but often it is more convenient to get them from an automatic differentiation (AD) backend.
 
 ParallelMCMC does not have a hard dependency on any AD package, so you must load the one you want; this guide uses ForwardDiff.
 

@@ -33,24 +33,6 @@ The method is described in:
 > **Parallelizing MCMC Across the Sequence Length.** *NeurIPS 2025.*
 > [arXiv:2508.18413](https://arxiv.org/abs/2508.18413)
 
-## Example: German Credit
-
-We repeat the Bayesian logistic regression of Zoltowski et al. (2025, Section 5.2) on the German Credit data, with whitened covariates, an intercept, and a $\mathcal{N}(0, I)$ prior, so the posterior has 25 dimensions.
-Each method draws one chain of $L$ samples with step size $\varepsilon = 0.0015$, which accepts about 85% of proposals.
-`ParallelMALASampler` solves the whole chain as one block, and its samples match the sequential chain step for step up to the solver tolerance of $5 \times 10^{-4}$.
-The exception would be an accept decision that falls within that tolerance of the threshold and flips; none did in these runs, and the parallel chain stayed within $3 \times 10^{-4}$ of the sequential one at every $L$.
-The model returns its log-density, gradient and Hessian-vector product from one `value_grad_hvp_batch` call, so each DEER iteration computes $X\beta$ once per state.
-
-<p align="center">
-  <img src="docs/src/assets/german_credit.png" alt="Wall-clock time against chain length for parallel MALA on the GPU, sequential MALA compiled for the GPU, and sequential MALA on the CPU" width="560">
-</p>
-
-We compare against two sequential baselines: `MALASampler` on the CPU, and the same chain compiled into one GPU program with Reactant, as the paper does with JAX.
-At $L = 64\,000$ the parallel sampler is 4.6 times faster than the CPU chain and 2.8 times faster than the compiled GPU chain, which takes 12 µs per step.
-These timings come from one NVIDIA H200 NVL and 8 cores of an AMD EPYC 9135 under Linux.
-The paper's speedups of 20 to 30 times are for two chains at a time and about 10 for one, against a JAX loop that takes 19 to 28 µs per step on this GPU, depending on the JAX version.
-The scripts are [`german_credit.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl) and [`german_credit_reactant.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit_reactant.jl).
-
 ## Samplers
 
 | Sampler | Role |
@@ -61,7 +43,7 @@ The scripts are [`german_credit.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/g
 
 All three implement the [AbstractMCMC](https://github.com/TuringLang/AbstractMCMC.jl) interface and return [FlexiChains](https://pysm.dev/FlexiChains.jl) objects.
 
-## Quick start
+## Install
 
 ParallelMCMC supports Julia 1.10 and later.
 Install it from the Julia REPL by pressing `]` and running:
@@ -71,7 +53,18 @@ pkg> add ParallelMCMC
 ```
 
 ParallelMCMC has no hard dependency on any AD backend or GPU package, so you only need to load the ones your model uses.
-Here we write the derivatives of a two-dimensional standard normal by hand, so ParallelMCMC is all we need.
+In the example below we write the derivatives by hand, so ParallelMCMC is all we need.
+
+## A complete first run
+
+As an illustrative example, let's sample a two-dimensional standard normal, $\log p(x) = -\tfrac{1}{2}\lVert x\rVert^2$.
+To use `ParallelMALASampler`, we need two kinds of derivatives: the gradient, and the Hessian-vector product (HVP).
+
+The gradient $\nabla \log p(x) = -x$ is used by MALA to propose each move.
+Additionally, the DEER routine needs the derivative of each MALA transition, which involves the Hessian $\nabla^2 \log p(x)$.
+It never builds the full Hessian, though, and only multiplies it by probe vectors.
+So instead of a Hessian, the model takes a function `hvp(x, v)`, which returns $\nabla^2 \log p(x)\, v$ for whatever vector $v$ the sampler passes in.
+The Hessian of a standard normal is $-I$ at every $x$, so the HVP is just $-v$.
 
 ```julia
 using ParallelMCMC, Random
@@ -81,16 +74,12 @@ gradient(x) = -x
 hvp(x, v) = -v
 
 model = DensityModel(logdensity, gradient, 2; hvp=hvp, param_names=[:x1, :x2])
-sampler = ParallelMALASampler(0.5; T=64)
-chain = sample(MersenneTwister(42), model, sampler, 1_000; initial_params=zeros(2))
+sampler = ParallelMALASampler(0.5; T=512)
+chain = sample(MersenneTwister(42), model, sampler, 1_024; initial_params=zeros(2))
 ```
 
-`hvp(x, v)` returns $\nabla^2 \log p(x)\, v$, which DEER uses to linearize each MALA transition.
-DEER never builds the full Hessian, so the model only has to supply this product.
-The Hessian of a standard normal is $-I$, so here it is just `-v`.
-
-`0.5` is the MALA step size, and `T=64` makes DEER solve 64 transitions at a time.
-`T` does not change the length of the chain, so `sample` still returns 1,000 samples.
+`0.5` is the MALA step size, and `T=512` makes DEER solve 512 transitions at a time.
+`T` does not change the length of the chain: `sample` still returns 1,024 samples.
 The draws should have a mean near 0 and a standard deviation near 1:
 
 ```julia
@@ -98,7 +87,20 @@ using Statistics
 mean(chain[:x1]), std(chain[:x1])
 ```
 
-If the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/)).
+When the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/)).
+
+## Benchmark: German Credit
+
+To see how this does on a real problem, we reran the German Credit logistic regression from Zoltowski et al. (2025, Section 5.2), which has a 25-dimensional posterior.
+We timed one chain of $L$ samples three ways: parallel MALA on the GPU, sequential MALA on the CPU, and sequential MALA compiled for the GPU with Reactant.
+
+<p align="center">
+  <img src="docs/src/assets/german_credit.png" alt="Wall-clock time against chain length for parallel MALA on the GPU, sequential MALA compiled for the GPU, and sequential MALA on the CPU" width="560">
+</p>
+
+At $L = 64\,000$, parallel MALA is 4.6 times faster than the CPU chain and 2.8 times faster than the compiled GPU chain.
+Both use the same random numbers, and the parallel chain stayed within $3 \times 10^{-4}$ of the sequential one at every step.
+We ran these on one NVIDIA H200 NVL and 8 CPU cores, with [`german_credit.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl) and [`german_credit_reactant.jl`](benchmarks/ParallelMCMCBenchmarks/scripts/german_credit_reactant.jl).
 
 ## Useful docs
 
