@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Upgrading from 0.2
+
+Most code needs only a few changes:
+
+- Turing models are no longer supported. Wrap the log-density in a
+  `LogDensityProblems` object or a plain `DensityModel`, or stay on 0.2.
+- `sample` returns a `VNChain` by default. Pass `chain_type=SymChain` for
+  `Symbol` keys, and use `@vn` instead of `@varname` with FlexiChains 0.7.
+- Give `sample` the warmup length of an `AdaptiveMALASampler` as `num_warmup`
+  instead of giving the sampler `n_warmup`, and drop `discard_warmup`. `N` now
+  counts only the draws after the warmup.
+- Chains start at a different step. `ParallelMALASampler` now returns the
+  initial point as its first sample, and with `num_warmup > 0` every sampler
+  drops the initial point and the whole warmup.
+- `ParallelMALASampler` now clips the Jacobian estimate (`jacobian_clip=1`)
+  and no longer damps the iterate (`damping=1`). `damping` is deprecated; use
+  `jacobian_damping` and `jacobian_clip`.
+- `backend` no longer derives a batched gradient. Pass
+  `grad_logdensity_batch`, or put a backend in `grad_logdensity`.
+- `pmcmc_dot` and `pmcmc_dotsum` are gone. Use `dot` and `sum(A .* B)`.
+
 ### Added
 
 - The derivative slots of `DensityModel` (`grad_logdensity`, `hvp`,
