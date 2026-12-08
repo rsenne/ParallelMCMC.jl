@@ -53,6 +53,16 @@
       "contributions": [
         "review"
       ]
+    },
+    {
+      "login": "simonsteiger",
+      "name": "Simon Steiger",
+      "avatar_url": "https://avatars.githubusercontent.com/u/106233551?v=4",
+      "profile": "http://birdsotherwi.se",
+      "contributions": [
+        "doc",
+        "review"
+      ]
     }
   ]
 }
