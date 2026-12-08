@@ -4,13 +4,13 @@
   <img src="docs/src/assets/logo.png" alt="ParallelMCMC logo" width="220">
 </p>
 
-[![Stable Documentation](https://img.shields.io/badge/docs-stable-blue.svg)](https://rsenne.github.io/ParallelMCMC.jl/stable)
-[![Development documentation](https://img.shields.io/badge/docs-dev-blue.svg)](https://rsenne.github.io/ParallelMCMC.jl/dev)
-[![Test workflow status](https://github.com/rsenne/ParallelMCMC.jl/actions/workflows/Test.yml/badge.svg?branch=main)](https://github.com/rsenne/ParallelMCMC.jl/actions/workflows/Test.yml?query=branch%3Amain)
-[![Coverage](https://codecov.io/gh/rsenne/ParallelMCMC.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/rsenne/ParallelMCMC.jl)
-[![Docs workflow Status](https://github.com/rsenne/ParallelMCMC.jl/actions/workflows/Docs.yml/badge.svg?branch=main)](https://github.com/rsenne/ParallelMCMC.jl/actions/workflows/Docs.yml?query=branch%3Amain)
+[![Stable Documentation](https://img.shields.io/badge/docs-stable-blue.svg)](https://juliabayes.org/ParallelMCMC.jl/stable)
+[![Development documentation](https://img.shields.io/badge/docs-dev-blue.svg)](https://juliabayes.org/ParallelMCMC.jl/dev)
+[![Test workflow status](https://github.com/JuliaBayes/ParallelMCMC.jl/actions/workflows/Test.yml/badge.svg?branch=main)](https://github.com/JuliaBayes/ParallelMCMC.jl/actions/workflows/Test.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/JuliaBayes/ParallelMCMC.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaBayes/ParallelMCMC.jl)
+[![Docs workflow Status](https://github.com/JuliaBayes/ParallelMCMC.jl/actions/workflows/Docs.yml/badge.svg?branch=main)](https://github.com/JuliaBayes/ParallelMCMC.jl/actions/workflows/Docs.yml?query=branch%3Amain)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](CODE_OF_CONDUCT.md)
-[![All Contributors](https://img.shields.io/github/all-contributors/rsenne/ParallelMCMC.jl?labelColor=5e1ec7&color=c0ffee&style=flat-square)](#contributors)
+[![All Contributors](https://img.shields.io/github/all-contributors/JuliaBayes/ParallelMCMC.jl?labelColor=5e1ec7&color=c0ffee&style=flat-square)](#contributors)
 [![BestieTemplate](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/JuliaBesties/BestieTemplate.jl/main/docs/src/assets/badge.json)](https://github.com/JuliaBesties/BestieTemplate.jl)
 
 <p align="center">
@@ -25,7 +25,7 @@
 
 ParallelMCMC.jl parallelizes Markov chain Monte Carlo *within* a single chain.
 Its main sampler draws the random numbers for a block of MALA transitions in advance, then solves for every state in the block at once with DEER, a Newton method whose linear solves are parallel scans.
-Running several chains at once also works, but it is experimental (see [Run several chains](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/#Run-several-chains)).
+Running several chains at once also works, but it is experimental (see [Run several chains](https://juliabayes.org/ParallelMCMC.jl/dev/10-getting-started/#Run-several-chains)).
 
 The method is described in:
 
@@ -37,9 +37,9 @@ The method is described in:
 
 | Sampler | Role |
 |---|---|
-| [`ParallelMALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.ParallelMALASampler) | MALA parallelized within the chain with DEER |
-| [`AdaptiveMALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.AdaptiveMALASampler) | Sequential MALA with step-size adaptation |
-| [`MALASampler`](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.MALASampler) | Sequential MALA with a fixed step size |
+| [`ParallelMALASampler`](https://juliabayes.org/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.ParallelMALASampler) | MALA parallelized within the chain with DEER |
+| [`AdaptiveMALASampler`](https://juliabayes.org/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.AdaptiveMALASampler) | Sequential MALA with step-size adaptation |
+| [`MALASampler`](https://juliabayes.org/ParallelMCMC.jl/dev/95-reference/#ParallelMCMC.MALASampler) | Sequential MALA with a fixed step size |
 
 All three implement the [AbstractMCMC](https://github.com/TuringLang/AbstractMCMC.jl) interface and return [FlexiChains](https://pysm.dev/FlexiChains.jl) objects.
 
@@ -87,7 +87,7 @@ using Statistics
 mean(chain[:x1]), std(chain[:x1])
 ```
 
-When the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/)).
+When the derivatives are tedious to write by hand, an AD backend can compute the gradient and the HVP instead (see [Defining models](https://juliabayes.org/ParallelMCMC.jl/dev/12-models/)).
 
 ## Benchmark: German Credit
 
@@ -104,20 +104,20 @@ We ran these on one NVIDIA H200 NVL and 8 CPU cores, with [`german_credit.jl`](b
 
 ## Useful docs
 
-- [Getting started](https://rsenne.github.io/ParallelMCMC.jl/dev/10-getting-started/) walks through step-size tuning, running parallel MALA, and reading the result.
-- [Defining models](https://rsenne.github.io/ParallelMCMC.jl/dev/12-models/) covers hand-written derivatives, automatic differentiation, batched functions, parameter names, and LogDensityProblems models.
-- [GPU execution](https://rsenne.github.io/ParallelMCMC.jl/dev/15-gpu/) explains when a GPU is worthwhile and shows a complete logistic regression example.
-- [Troubleshooting](https://rsenne.github.io/ParallelMCMC.jl/dev/16-troubleshooting/) covers common errors and failure modes.
-- [How the algorithm works](https://rsenne.github.io/ParallelMCMC.jl/dev/20-algorithms/) develops the DEER update and the diagonal parallel scan.
-- [API reference](https://rsenne.github.io/ParallelMCMC.jl/dev/95-reference/) lists constructors and low-level building blocks.
+- [Getting started](https://juliabayes.org/ParallelMCMC.jl/dev/10-getting-started/) walks through step-size tuning, running parallel MALA, and reading the result.
+- [Defining models](https://juliabayes.org/ParallelMCMC.jl/dev/12-models/) covers hand-written derivatives, automatic differentiation, batched functions, parameter names, and LogDensityProblems models.
+- [GPU execution](https://juliabayes.org/ParallelMCMC.jl/dev/15-gpu/) explains when a GPU is worthwhile and shows a complete logistic regression example.
+- [Troubleshooting](https://juliabayes.org/ParallelMCMC.jl/dev/16-troubleshooting/) covers common errors and failure modes.
+- [How the algorithm works](https://juliabayes.org/ParallelMCMC.jl/dev/20-algorithms/) develops the DEER update and the diagonal parallel scan.
+- [API reference](https://juliabayes.org/ParallelMCMC.jl/dev/95-reference/) lists constructors and low-level building blocks.
 
 ## How to cite
 
-If you use ParallelMCMC.jl in your work, please cite using the reference given in [CITATION.cff](https://github.com/rsenne/ParallelMCMC.jl/blob/main/CITATION.cff).
+If you use ParallelMCMC.jl in your work, please cite using the reference given in [CITATION.cff](https://github.com/JuliaBayes/ParallelMCMC.jl/blob/main/CITATION.cff).
 
 ## Contributing
 
-If you want to contribute, start with the [contributing guide](https://rsenne.github.io/ParallelMCMC.jl/dev/90-contributing/).
+If you want to contribute, start with the [contributing guide](https://juliabayes.org/ParallelMCMC.jl/dev/90-contributing/).
 
 ---
 

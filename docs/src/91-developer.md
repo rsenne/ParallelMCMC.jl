@@ -17,7 +17,7 @@ If this is the first time you work with this repository, follow the instructions
 3. Add this repo as a remote:
 
    ```bash
-   git remote add upstream https://github.com/rsenne/ParallelMCMC.jl
+   git remote add upstream https://github.com/JuliaBayes/ParallelMCMC.jl
    ```
 
 This will ensure that you have two remotes in your git: `origin` and `upstream`.
@@ -204,7 +204,7 @@ To refresh them, run `benchmarks/ParallelMCMCBenchmarks/scripts/german_credit.jl
 
 ## Documentation previews
 
-Pull requests from branches of this repository get a preview of the built docs at `https://rsenne.github.io/ParallelMCMC.jl/previews/PR<number>/`.
+Pull requests from branches of this repository get a preview of the built docs at `https://juliabayes.org/ParallelMCMC.jl/previews/PR<number>/`.
 The docs workflow comments the link on the pull request, and the preview is deleted when the pull request closes.
 Pull requests from forks are built but not deployed.
 
@@ -217,4 +217,4 @@ To create a new release:
 3. Update any release-facing docs you want to ship with the tag.
 4. Open and merge the release PR after CI passes.
 5. Comment `@JuliaRegistrator register` on the merge commit or release PR, then wait for the registry PR and auto-merge.
-6. After registration, verify that TagBot creates the GitHub tag and that the docs workflow updates the [stable docs](https://rsenne.github.io/ParallelMCMC.jl/stable).
+6. After registration, verify that TagBot creates the GitHub tag and that the docs workflow updates the [stable docs](https://juliabayes.org/ParallelMCMC.jl/stable).

@@ -33,9 +33,9 @@ function readme_to_index(readme, index)
         elseif !in_code
             line = replace(
                 line,
-                r"https://rsenne\.github\.io/ParallelMCMC\.jl/dev/([\w-]+)/" => s"\1.md",
+                r"https://juliabayes\.org/ParallelMCMC\.jl/dev/([\w-]+)/" => s"\1.md",
                 r"\]\((?!https?://|#|docs/src/)([^)]+)\)" =>
-                    s"](https://github.com/rsenne/ParallelMCMC.jl/blob/main/\1)",
+                    s"](https://github.com/JuliaBayes/ParallelMCMC.jl/blob/main/\1)",
                 "docs/src/" => "",
             )
             is_html = startswith(lstrip(line), "<")
@@ -72,15 +72,17 @@ const pages = [
 makedocs(;
     modules=[ParallelMCMC, Base.get_extension(ParallelMCMC, :LogDensityProblemsExt)],
     authors="Ryan Senne <rsenne@bu.edu>",
-    repo=GitHub("rsenne", "ParallelMCMC.jl"),
+    repo=GitHub("JuliaBayes", "ParallelMCMC.jl"),
     sitename="ParallelMCMC.jl",
     checkdocs=:none,
     format=Documenter.HTML(;
-        canonical="https://rsenne.github.io/ParallelMCMC.jl",
-        repolink="https://github.com/rsenne/ParallelMCMC.jl",
+        canonical="https://juliabayes.org/ParallelMCMC.jl",
+        repolink="https://github.com/JuliaBayes/ParallelMCMC.jl",
         edit_link="main",
     ),
     pages=pages,
 )
 
-deploydocs(; repo="github.com/rsenne/ParallelMCMC.jl", devbranch="main", push_preview=true)
+deploydocs(;
+    repo="github.com/JuliaBayes/ParallelMCMC.jl", devbranch="main", push_preview=true
+)
