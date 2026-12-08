@@ -93,8 +93,8 @@ model = DensityModel(logp, gradlogp, D;
                      logdensity_batch=logp_batch,
                      grad_logdensity_batch=gradlogp_batch,
                      hvp_batch=hvp_batch)
-sampler = ParallelMALASampler(0.005f0; T=16)
-chain = sample(model, sampler, 1_600; initial_params=CUDA.zeros(Float32, D))
+sampler = ParallelMALASampler(0.005f0; T=1024, maxiter=1_000)
+chain = sample(model, sampler, 16_384; initial_params=CUDA.zeros(Float32, D))
 ```
 
 There are a few things worth pointing out here.
@@ -121,7 +121,7 @@ using ADTypes, Zygote
 model = DensityModel(logp, gradlogp, D;
                      logdensity_batch=logp_batch,
                      grad_logdensity_batch=gradlogp_batch)
-sampler = ParallelMALASampler(0.005f0; T=16, backend=AutoZygote())
+sampler = ParallelMALASampler(0.005f0; T=1024, maxiter=1_000, backend=AutoZygote())
 ```
 
 We ran this model with each backend on an RTX 5090, with CUDA.jl 6.5 on Julia 1.13 and Enzyme also on Julia 1.11:
@@ -149,7 +149,7 @@ In reverse mode with runtime activity turned on, Enzyme differentiates the gradi
 using ADTypes, Enzyme
 
 mode = Enzyme.set_runtime_activity(Enzyme.Reverse)
-sampler = ParallelMALASampler(0.005f0; T=16, backend=AutoEnzyme(; mode=mode))
+sampler = ParallelMALASampler(0.005f0; T=1024, maxiter=1_000, backend=AutoEnzyme(; mode=mode))
 ```
 
 Without runtime activity, this model fails with an `EnzymeRuntimeActivityError`.
@@ -176,8 +176,8 @@ function logp_batch(B)
 end
 
 model = DensityModel(logp, AutoReactant(), D; logdensity_batch=logp_batch)
-sampler = ParallelMALASampler(0.005f0; T=16)
-chain = sample(model, sampler, 1_600; initial_params=zeros(Float32, D))
+sampler = ParallelMALASampler(0.005f0; T=1024, maxiter=1_000)
+chain = sample(model, sampler, 16_384; initial_params=zeros(Float32, D))
 ```
 
 It is important that the data and `initial_params` stay regular arrays; you do not need to pass `CuArray`s to Reactant.
