@@ -1,3 +1,7 @@
+# The chain's matrix is on the host, and a device sample such as a `CuArray` cannot be
+# broadcast into it, so the samplers copy each one over first.
+_on_host(x::AbstractArray) = needs_host_staging(x) ? Array(x) : x
+
 function _construct_flexichain(
     ::Type{TKey},
     vals::AbstractMatrix{<:Real},

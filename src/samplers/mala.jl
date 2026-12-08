@@ -167,7 +167,7 @@ for TKey in (Symbol, VarName)
 
         for i in 1:N
             s = samples[i]
-            vals[i, :] .= s.x
+            vals[i, :] .= _on_host(s.x)
             logp[i] = s.logp
             accepted[i] = s.accepted
         end
