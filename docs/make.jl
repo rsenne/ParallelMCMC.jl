@@ -16,7 +16,13 @@ function readme_to_index(readme, index)
     ]
     in_code = false
     in_html = false
+    skip = false
     for line in readlines(readme)
+        # The sidebar already lists the pages in "Useful docs".
+        if !in_code && startswith(line, "## ")
+            skip = line == "## Useful docs"
+        end
+        skip && continue
         if startswith(line, "```")
             if in_html
                 push!(out, "```")

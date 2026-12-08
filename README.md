@@ -117,7 +117,7 @@ If you use ParallelMCMC.jl in your work, please cite using the reference given i
 
 ## Contributing
 
-If you want to contribute, start with the [contributing guide on GitHub](docs/src/90-contributing.md) or the [documentation site](https://rsenne.github.io/ParallelMCMC.jl/dev/90-contributing/).
+If you want to contribute, start with the [contributing guide](https://rsenne.github.io/ParallelMCMC.jl/dev/90-contributing/).
 
 ---
 
