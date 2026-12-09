@@ -33,8 +33,6 @@ Most code needs only a few changes:
 - `ParallelMALASampler` now clips the Jacobian estimate (`jacobian_clip=1`)
   and no longer damps the iterate (`damping=1`). `damping` is deprecated; use
   `jacobian_damping` and `jacobian_clip`.
-- `backend` no longer derives a batched gradient. Pass
-  `grad_logdensity_batch`, or put a backend in `grad_logdensity`.
 - `pmcmc_dot` and `pmcmc_dotsum` are gone. Use `dot` and `sum(A .* B)`.
 
 ### Added
@@ -170,9 +168,6 @@ Most code needs only a few changes:
   gradient written with `*`. Forward mode still needs `pmcmc_matmul`.
 - Deriving a batched gradient applies AD to `logdensity_batch`. Supply
   `grad_logdensity_batch` to avoid this.
-- `ParallelMALASampler`'s `backend` no longer derives a batched gradient, only
-  Hessian-vector products. Pass `grad_logdensity_batch` explicitly or use a
-  backend in `grad_logdensity` to derive one.
 - Batched derivative slots require `logdensity_batch`. An `hvp_batch` without
   a batched gradient now raises an error.
 - `AutoReactant` stages device-array inputs through reused pinned host buffers,
