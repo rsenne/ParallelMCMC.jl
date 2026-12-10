@@ -175,6 +175,33 @@ end
     @test 0.35 < accept_rate < 0.80   # wide tolerance; adaptation is approximate
 end
 
+@testset "NaN log-density at a proposal does not poison the step size" begin
+    # Standard normal, but the log-density and gradient are NaN for x[1] > 2.5.
+    lp_nan(x) = x[1] > 2.5 ? NaN : logp_adapt(x)
+    glp_nan(x) = x[1] > 2.5 ? fill(NaN, length(x)) : gradlogp_adapt(x)
+    model = DensityModel(lp_nan, glp_nan, 2)
+    sampler = AdaptiveMALASampler(1.0)
+    n_w = 500
+
+    rng = MersenneTwister(1)
+    _, state = ParallelMCMC.AbstractMCMC.step(
+        rng, model, sampler; initial_params=zeros(2), num_warmup=n_w
+    )
+    # With this seed the chain proposes into the NaN region within the first ~15 steps.
+    states = map(1:n_w) do _
+        state = ParallelMCMC.AbstractMCMC.step_warmup(rng, model, sampler, state)[2]
+    end
+    @test all(s -> isfinite(s.epsilon) && s.epsilon > 0, states)
+    @test all(s -> isfinite(s.epsilon_bar) && s.epsilon_bar > 0, states)
+    @test all(s -> isfinite(s.H_bar), states)
+    @test all(s -> isfinite(s.logp), states)
+
+    # The single NaN-α update counts as zero acceptance, like a rejection.
+    ε, ε_bar, H_bar = ParallelMCMC._dual_average_update(1.0, 1.0, 0.0, 1, NaN, sampler)
+    ε0, ε_bar0, H_bar0 = ParallelMCMC._dual_average_update(1.0, 1.0, 0.0, 1, -Inf, sampler)
+    @test (ε, ε_bar, H_bar) == (ε0, ε_bar0, H_bar0)
+end
+
 @testset "sample() end-to-end with AdaptiveMALASampler" begin
     model = DensityModel(logp_adapt, gradlogp_adapt, 2)
     sampler = AdaptiveMALASampler(0.2)

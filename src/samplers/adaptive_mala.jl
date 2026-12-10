@@ -97,7 +97,10 @@ function _dual_average_update(
     logα::FP,
     sampler::AdaptiveMALASampler{FP},
 ) where {FP<:AbstractFloat}
-    α = min(one(FP), exp(logα))
+    #= A NaN `logα` (e.g. the proposal hit a NaN log-density or gradient) is a
+    rejection, so it counts as zero acceptance. `min` propagates NaN, which would
+    otherwise poison `H_bar` and every later step size. See #107. =#
+    α = isnan(logα) ? zero(FP) : min(one(FP), exp(logα))
     δ = sampler.target_accept
     γ = sampler.gamma
     t0 = sampler.t0
