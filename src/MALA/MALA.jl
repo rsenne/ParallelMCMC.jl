@@ -616,6 +616,9 @@ function _value_grad_hvp!(lp, G, Hv, e::SeparateBatchEval, X, V)
     return nothing
 end
 
+# JVP NaN guard see #107
+_finite_or(jv, v) = ifelse(isfinite(jv), jv, v)
+
 function _mala_step_batched_fwd_and_jvp!(
     FT::AbstractMatrix,
     Jt::AbstractMatrix,
@@ -681,6 +684,7 @@ function _mala_step_batched_fwd_and_jvp!(
 
     copyto!(ws.row, ws.dg)
     @. Jt = ifelse(ws.accepted_row, ws.W, Z) + (ws.Y - X) * ws.row
+    @. Jt = _finite_or(Jt, Z)
 
     return FT, Jt
 end
@@ -778,7 +782,7 @@ function mala_step_surrogate_sigmoid_jvp(
     dlogα = sum(ws.Hv_y)
     dg = g * (one(g) - g) * dlogα
 
-    @. ws.jvp_out = a * ws.w + (ws.y - x) * dg + (one(a) - a) * v
+    @. ws.jvp_out = _finite_or(a * ws.w + (ws.y - x) * dg + (one(a) - a) * v, v)
     return copy(ws.jvp_out)
 end
 
@@ -850,7 +854,7 @@ function mala_step_taped_and_jvp!(
     dlogα = sum(ws.Hv_y)
     dg = g * (one(g) - g) * dlogα
 
-    @. jvp_out = a * ws.w + (ws.y - x) * dg + (one(a) - a) * v
+    @. jvp_out = _finite_or(a * ws.w + (ws.y - x) * dg + (one(a) - a) * v, v)
     return x_next, jvp_out
 end
 

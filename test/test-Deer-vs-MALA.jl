@@ -201,3 +201,80 @@ end
 
     @test isapprox(diag_est, diag_exact; rtol=0.15, atol=0.15)
 end
+
+@testset "DEER recovers MALA trajectory when proposals hit a NaN log-density" begin
+    # Standard normal, but the log-density and its derivatives are NaN for x[1] > 1.5.
+    cut = 1.5
+    lp(x) = x[1] > cut ? NaN : logp_stdnormal(x)
+    glp(x) = x[1] > cut ? fill(NaN, length(x)) : gradlogp_stdnormal(x)
+    hvp(x, v) = x[1] > cut ? fill(NaN, length(x)) : -v
+    lp_batch(X) = map(lp, eachcol(X))
+    glp_batch(X) = reduce(hcat, map(glp, eachcol(X)))
+    hvp_batch(X, V) = reduce(hcat, map(hvp, eachcol(X), eachcol(V)))
+
+    rng = MersenneTwister(3)
+    D, T, ε = 2, 64, 0.5
+    x0 = zeros(D)
+    ξs = [randn(rng, D) for _ in 1:T]
+    us = rand(rng, T)
+
+    xs_seq = run_mala_sequential_taped(lp, glp, x0, ε, ξs, us)
+    S_seq = reduce(hcat, xs_seq[2:end])
+    @test all(isfinite, S_seq)
+    # The tape proposes into the NaN region, so the JVP guard is exercised.
+    @test any(1:T) do t
+        y = xs_seq[t] .+ ε .* glp(xs_seq[t]) .+ sqrt(2ε) .* ξs[t]
+        y[1] > cut
+    end
+
+    tape = [ParallelMCMC.MALATapeElement(ξs[t], us[t]) for t in 1:T]
+    per_step = DEER.TapedRecursion(
+        (x, te) -> MALA.mala_step_taped(lp, glp, x, ε, te.ξ, te.u),
+        (x, te, v) ->
+            MALA.mala_step_surrogate_sigmoid_jvp(lp, glp, x, ε, te.ξ, te.u, v, hvp),
+        tape;
+        fwd_and_jvp=(x, te, v) ->
+            MALA.mala_step_taped_and_jvp(lp, glp, x, ε, te.ξ, te.u, v, hvp),
+    )
+    model = DensityModel(
+        lp,
+        glp,
+        D;
+        hvp=hvp,
+        logdensity_batch=lp_batch,
+        grad_logdensity_batch=glp_batch,
+        hvp_batch=hvp_batch,
+    )
+    prepped = ParallelMCMC._prepare_model(model, x0, T, nothing)
+    batched = ParallelMCMC._build_mala_deer_rec(prepped, ε, tape, x0)
+    @test batched.fwd_and_jvp_batch !== nothing
+
+    for (rec, jacobian) in
+        ((per_step, :diag), (per_step, :stoch_diag), (batched, :stoch_diag))
+        S, info = DEER.solve(
+            rec,
+            x0;
+            jacobian=jacobian,
+            rng=MersenneTwister(42),
+            tol_abs=1e-10,
+            tol_rel=1e-8,
+            maxiter=200,
+            return_info=true,
+            warn=false,
+        )
+        @test info.converged
+        @test info.iters <= T
+        @test isapprox(S, S_seq; rtol=1e-6, atol=1e-8)
+    end
+
+    # One NaN block would start every later block from NaN.
+    chain = sample(
+        MersenneTwister(3),
+        model,
+        ParallelMALASampler(ε; T=T),
+        1_000;
+        chain_type=Any,
+        progress=false,
+    )
+    @test all(t -> all(isfinite, t.x), chain)
+end

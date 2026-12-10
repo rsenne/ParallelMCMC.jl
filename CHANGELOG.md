@@ -7,12 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.3.1] - 2026-12-10
 
-- The repository moved to
-  [JuliaBayes/ParallelMCMC.jl](https://github.com/JuliaBayes/ParallelMCMC.jl),
-  and the docs now live at
-  [juliabayes.org/ParallelMCMC.jl](https://juliabayes.org/ParallelMCMC.jl).
+### Fixed
+
+- A proposal that lands where the log-density or its derivatives are NaN no
+  longer turns the step size of `AdaptiveMALASampler` or the samples of
+  `ParallelMALASampler` into NaN (#107).
 
 ## [0.3.0] - 2026-12-08
 
@@ -103,6 +104,10 @@ Most code needs only a few changes:
 
 ### Changed
 
+- The repository moved to
+  [JuliaBayes/ParallelMCMC.jl](https://github.com/JuliaBayes/ParallelMCMC.jl),
+  and the docs now live at
+  [juliabayes.org/ParallelMCMC.jl](https://juliabayes.org/ParallelMCMC.jl).
 - With `AutoReactant()` batched derivatives, `ParallelMALASampler` compiles a
   whole DEER iteration into one XLA executable and keeps the trajectory on the
   device during a block. It compiles once per `sample` call, shared by the
